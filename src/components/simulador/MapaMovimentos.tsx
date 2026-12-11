@@ -1,0 +1,126 @@
+import {useEffect,useRef,useState} from "react";
+import {doc,runTransaction} from "firebase/firestore";
+import {firebaseClient} from "@/integrations/firebase/client";
+import {Button} from "@/components/ui/button";
+import {toast} from "sonner";
+import type {Map as LMap,Marker,LayerGroup} from "leaflet";
+import "leaflet/dist/leaflet.css";
+import type {Grupo,Plano} from "../programacao/model";
+import {canonical} from "../programacao/validation";
+import {estadoGrupo} from "./engine";
+
+const types=["frente","esquerda","direita","pedestre","ciclista"] as const;
+type Movement=typeof types[number];
+type Position={x?:number;y?:number;r?:number;scale?:number;tipo?:string;isSimulatedDuplicate?:boolean;realName?:string;start?:number;verde?:number;vmPiscante?:number;yellow?:number;[k:string]:unknown};
+export type VisualConfig=Record<string,Position>;
+type Signal={key:string;id:string;endereco:string;latitude:string;longitude:string;visual:VisualConfig;legacy:Record<string,VisualConfig>};
+const num=(v:unknown,f:number)=>typeof v==="number"&&Number.isFinite(v)?v:f;
+const clamp=(v:number,a:number,b:number)=>Math.max(a,Math.min(b,v));
+function infer(g:Grupo):Movement{const n=(g.nome??g.name??g.phase??"").toLowerCase();return n.includes("ped")?"pedestre":n.includes("cicl")?"ciclista":n.includes("esq")?"esquerda":n.includes("dir")?"direita":"frente";}
+function shape(type:Movement,color:string){
+  const stroke="#172333";
+  if(type==="pedestre")return '<g stroke="'+stroke+'" stroke-width="7" stroke-linecap="round" fill="none"><path d="M20 15L20 25 12 37M20 25L28 37M20 16L10 23M20 16L30 23"/></g><g stroke="'+color+'" stroke-width="4" stroke-linecap="round" fill="none"><path d="M20 15L20 25 12 37M20 25L28 37M20 16L10 23M20 16L30 23"/></g><circle cx="20" cy="8" r="5" fill="'+color+'" stroke="'+stroke+'"/>';
+  if(type==="ciclista")return '<g fill="none" stroke="'+color+'" stroke-width="3"><circle cx="9" cy="29" r="7"/><circle cx="31" cy="29" r="7"/><path d="M9 29L17 17 23 29 9 29M23 29L28 14 31 29M17 17L25 17M25 14H32"/></g><circle cx="23" cy="7" r="4" fill="'+color+'"/>';
+  const path=type==="frente"?"M15 37V16H6L20 2 34 16H25V37Z":type==="esquerda"?"M25 37H15V17H5L16 5 28 17H25Z":"M15 37H25V17H35L24 5 12 17H15Z";
+  return '<path d="'+path+'" fill="'+color+'" stroke="'+stroke+'" stroke-width="1.5" stroke-linejoin="round"/>';
+}
+function markerHtml(type:Movement,color:string,id:string,rotation:number,selected:boolean){
+  const safe=id.replace(/[&<>"']/g,"");
+  return '<div style="width:100%;height:100%;transform:rotate('+rotation+'deg);'+(selected?'outline:2px solid #2563eb;border-radius:4px;':'')+'"><svg width="100%" height="100%" viewBox="0 0 40 40">'+shape(type,color)+'<text x="20" y="26" text-anchor="middle" font-size="9" font-weight="bold" fill="white" stroke="#172333" stroke-width=".4" paint-order="stroke">'+safe+'</text></svg></div>';
+}
+function initialVisual(signal:Signal,plan:Plano,groups:Grupo[]){
+  const raw=Object.keys(signal.visual).length?signal.visual:signal.legacy["posicoesVisuais_"+plan.planId]??{};
+  const next:VisualConfig=structuredClone(raw);
+  groups.forEach((g,i)=>{const id=String(g.id??"");if(!id)return;const old=next[id]??{};next[id]={...old,x:num(old.x,100+Math.cos(i*2*Math.PI/Math.max(1,groups.length))*42),y:num(old.y,100+Math.sin(i*2*Math.PI/Math.max(1,groups.length))*42),r:num(old.r,0),scale:num(old.scale,1),tipo:types.includes(old.tipo as Movement)?old.tipo:infer(g)};});
+  next.label_pos={...next.label_pos,x:num(next.label_pos?.x,100),y:num(next.label_pos?.y,110)};
+  return next;
+}
+export function MapaMovimentos({signal,plan,groups,elapsed,offset}:{signal:Signal;plan:Plano;groups:Grupo[];elapsed:number;offset:number}){
+  const [editing,setEditing]=useState(false);
+  const [selected,setSelected]=useState(String(groups[0]?.id??""));
+  const [positions,setPositions]=useState(()=>initialVisual(signal,plan,groups));
+  const [baseline,setBaseline]=useState(()=>canonical(signal.visual));
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const [full,setFull]=useState(false);
+  const [globalScale,setGlobalScale]=useState(1);
+  const [lib,setLib]=useState<typeof import("leaflet")|null>(null);
+  const host=useRef<HTMLDivElement>(null),map=useRef<LMap|null>(null),layer=useRef<LayerGroup|null>(null);
+  const markerRefs=useRef<Record<string,Marker>>({});
+  const lat=Number(signal.latitude.replace(",",".")),lng=Number(signal.longitude.replace(",","."));
+  const valid=!!signal.latitude.trim()&&!!signal.longitude.trim()&&Number.isFinite(lat)&&Number.isFinite(lng)&&Math.abs(lat)<=90&&Math.abs(lng)<=180&&!(lat===0&&lng===0);
+  const extra=Object.entries(positions).filter(([id,v])=>id!=="label_pos"&&v.isSimulatedDuplicate&&!groups.some(g=>g.id===id)).map(([id,v])=>({id,name:v.realName??id,start:v.start,verde:v.verde,vmPiscante:v.vmPiscante,yellow:v.yellow} as Grupo));
+  const all=[...groups,...extra];
+  const selectedPos=positions[selected];
+  function patch(id:string,value:Partial<Position>){setPositions(old=>({...old,[id]:{...old[id],...value}}));}
+  useEffect(()=>{
+    if(!valid)return;
+    let alive=true;
+    import("leaflet").then(L=>{
+      if(!alive||!host.current)return;
+      const m=L.map(host.current).setView([lat,lng],18);
+      map.current=m;layer.current=L.layerGroup().addTo(m);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(m);
+      setLib(L);
+    }).catch(()=>{if(alive)setError("NÃO FOI POSSÍVEL CARREGAR O MAPA.");});
+    return ()=>{alive=false;map.current?.remove();map.current=null;layer.current=null;markerRefs.current={};};
+  },[valid,lat,lng]);
+  useEffect(()=>{if(!map.current)return;const id=window.setTimeout(()=>map.current?.invalidateSize(),100);return ()=>window.clearTimeout(id);},[full,editing]);
+  // Rebuild only when geometry or edit mode changes, not on each clock tick.
+  const groupSignature=canonical(all);
+  useEffect(()=>{
+    if(!lib||!map.current||!layer.current)return;
+    const L=lib,m=map.current,group=layer.current;group.clearLayers();markerRefs.current={};
+    const anchor=m.project([lat,lng],18);
+    const toLatLng=(x:number,y:number)=>m.unproject(anchor.add(L.point(x-120,y-120)),18);
+    const draw=()=>{
+      for(const g of all){
+        const id=String(g.id??"");if(!id)continue;
+        const pos=positions[id]??{};const scale=clamp(num(pos.scale,1),.2,5);
+        const size=40*scale;
+        const factor=clamp(Math.pow(2,m.getZoom()-18)*globalScale,.2,5);
+        const px=num(pos.x,100)+size/2,py=num(pos.y,100)+size/2;
+        const existing=markerRefs.current[id];
+        const icon=L.divIcon({className:"movement-marker",html:markerHtml((pos.tipo as Movement)??infer(g),"#64748b",id,num(pos.r,0),editing&&selected===id),iconSize:[size*factor,size*factor],iconAnchor:[size*factor/2,size*factor/2]});
+        if(existing){existing.setIcon(icon);continue;}
+        const marker=L.marker(toLatLng(px,py),{icon,draggable:editing,keyboard:true,title:id+" — "+(g.name??g.nome??"")}).addTo(group);
+        marker.on("click",()=>{setSelected(id);setEditing(true);});
+        marker.on("dragend",()=>{const p=m.project(marker.getLatLng(),18).subtract(anchor);patch(id,{x:Math.round((p.x+120-size/2)*100)/100,y:Math.round((p.y+120-size/2)*100)/100});});
+        markerRefs.current[id]=marker;
+      }
+      const pos=positions.label_pos??{};
+      const label=L.divIcon({className:"movement-label",html:'<span style="display:inline-block;background:white;color:#172333;border:1px solid #172333;border-radius:4px;padding:3px 6px;font-weight:bold;white-space:nowrap">'+signal.id.replace(/[&<>"']/g,"")+'</span>',iconSize:[40,22],iconAnchor:[0,0]});
+      if(!markerRefs.current.label_pos){const mk=L.marker(toLatLng(num(pos.x,100),num(pos.y,110)),{icon:label,draggable:editing}).addTo(group);mk.on("dragend",()=>{const p=m.project(mk.getLatLng(),18).subtract(anchor);patch("label_pos",{x:p.x+120,y:p.y+120});});markerRefs.current.label_pos=mk;}
+    };
+    draw();m.on("zoomend",draw);
+    return ()=>{m.off("zoomend",draw);};
+  // groupSignature keeps the geometry effect stable while the clock runs.
+  },[lib,positions,editing,selected,globalScale,lat,lng,groupSignature,signal.id]);
+  useEffect(()=>{
+    if(!map.current)return;
+    for(const g of all){
+      const id=String(g.id??""),marker=markerRefs.current[id],pos=positions[id];if(!marker||!pos)continue;
+      const state=estadoGrupo(g,plan,elapsed,offset);
+      const color=state==="verde"?"#00a651":state==="amarelo"?"#ffc000":state==="vermelho"?"#ef4444":state==="vermelho-piscante"&&elapsed%2===0?"#ef4444":state==="amarelo-piscante"&&elapsed%2===0?"#ffc000":"#64748b";
+      const el=marker.getElement();if(el&&!el.classList.contains("leaflet-dragging"))el.innerHTML=markerHtml((pos.tipo as Movement)??infer(g),color,id,num(pos.r,0),editing&&selected===id);
+    }
+  },[lib,positions,plan,elapsed,offset,editing,selected,globalScale,groupSignature]);
+  async function save(){
+    if(busy)return;setBusy(true);
+    try{
+      const db=firebaseClient().db,ref=doc(db,"semaforos",signal.key);
+      await runTransaction(db,async tx=>{const snap=await tx.get(ref);if(!snap.exists())throw Error("SEMÁFORO NÃO ENCONTRADO.");if(canonical(snap.data().posicoesVisuais??{})!==baseline)throw Error("POSIÇÕES ALTERADAS POR OUTRO USUÁRIO. REABRA O MAPA.");tx.update(ref,{posicoesVisuais:positions});});
+      setBaseline(canonical(positions));setEditing(false);toast.success("POSIÇÕES VISUAIS SALVAS.");
+    }catch(e){toast.error(e instanceof Error?e.message:"NÃO FOI POSSÍVEL SALVAR.");}finally{setBusy(false);}
+  }
+  function cancel(){setPositions(initialVisual(signal,plan,groups));setBaseline(canonical(signal.visual));setEditing(false);}
+  if(!valid)return <p className="rounded border p-4 text-sm">SEMÁFORO SEM COORDENADAS VÁLIDAS. CORRIJA A LOCALIZAÇÃO NO ACERVO.</p>;
+  return <div className={full?"fixed inset-0 z-[60] bg-background p-4 overflow-auto":"space-y-3"}>
+    <div className="flex flex-wrap gap-2 items-center"><Button size="sm" variant={editing?"default":"outline"} onClick={()=>setEditing(true)}>Editar posições</Button><Button size="sm" variant="outline" onClick={()=>setFull(v=>!v)}>{full?"Sair da tela cheia":"Tela cheia"}</Button><Button size="sm" variant="outline" onClick={()=>map.current?.setView([lat,lng],18)}>Centralizar</Button><label className="text-xs flex items-center gap-2">ESCALA DO MAPA<input type="range" min=".2" max="3" step=".1" value={globalScale} onChange={e=>setGlobalScale(Number(e.target.value))}/></label></div>
+    {error&&<p role="alert" className="text-red-700">{error}</p>}
+    <div ref={host} className={"relative z-0 rounded-lg border bg-slate-100 w-full "+(full?"h-[65vh]":"h-[520px]")} aria-label="Mapa dos movimentos semafóricos"/>
+    {editing&&<div className="rounded-lg border p-3 space-y-3"><p className="text-sm">ARRASTE CADA GRUPO SOBRE A VIA. SELECIONE O SENTIDO, A ROTAÇÃO E O TAMANHO. O NÚMERO DO SEMÁFORO TAMBÉM PODE SER ARRASTADO.</p><div className="flex flex-wrap gap-2">{all.map(g=><Button key={g.id} size="sm" variant={selected===g.id?"default":"outline"} onClick={()=>setSelected(String(g.id))}>{g.id} — {g.nome??g.name??g.phase}</Button>)}</div>
+    {selectedPos&&<div className="grid gap-3 sm:grid-cols-3"><label className="text-xs">MOVIMENTO<select className="w-full border rounded p-2 bg-background" value={selectedPos.tipo??"frente"} onChange={e=>patch(selected,{tipo:e.target.value})}>{types.map(t=><option key={t} value={t}>{t.toUpperCase()}</option>)}</select></label><label className="text-xs">ROTAÇÃO: {num(selectedPos.r,0)}°<input className="w-full" type="range" min="0" max="360" step="1" value={num(selectedPos.r,0)%360<0?num(selectedPos.r,0)%360+360:num(selectedPos.r,0)%360} onChange={e=>patch(selected,{r:Number(e.target.value)})}/></label><label className="text-xs">TAMANHO: {num(selectedPos.scale,1).toFixed(1)}x<input className="w-full" type="range" min=".2" max="5" step=".1" value={num(selectedPos.scale,1)} onChange={e=>patch(selected,{scale:Number(e.target.value)})}/></label></div>}
+    <div className="flex gap-2"><Button disabled={busy} onClick={save}>{busy?"Salvando...":"Salvar posições"}</Button><Button variant="outline" disabled={busy} onClick={cancel}>Cancelar</Button></div></div>}
+  </div>;
+}
