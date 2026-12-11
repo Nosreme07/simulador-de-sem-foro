@@ -32,9 +32,9 @@ export function cycleLabel(value:string,plans:Plano[]){
   if(p.type==="special")return "SEM CICLO";
   return typeof p.tc==="number"&&Number.isFinite(p.tc)&&p.tc>0?"TC: "+p.tc+"s":"TC NÃO INFORMADO";
 }
-export function AgendaSemanal({agenda,plans,onRemove}:{agenda:Record<string,Evento[]>;plans:Plano[];onRemove?:(day:string,index:number)=>void}){
+export function AgendaSemanal({agenda,plans,onRemove,title}:{agenda:Record<string,Evento[]>;plans:Plano[];onRemove?:(day:string,index:number)=>void;title?:string}){
   return <section className="space-y-3">
-    <h3 className="text-center text-base font-semibold">{onRemove?"PROGRAMAÇÃO SEMANAL — RASCUNHO":"PROGRAMAÇÃO SEMANAL ATIVA"}</h3>
+    <h3 className="text-center text-base font-semibold">{title??(onRemove?"PROGRAMAÇÃO SEMANAL — RASCUNHO":"PROGRAMAÇÃO SEMANAL ATIVA")}</h3>
     <div className="overflow-x-auto pb-2">
       <div className="grid grid-cols-7 gap-2 min-w-[980px] rounded-lg border bg-muted/30 p-2">
         {days.map(([key,name])=>{

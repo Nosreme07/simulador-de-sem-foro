@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from "react";
-import { doc, getDoc, runTransaction, serverTimestamp } from "firebase/firestore";
+import { doc, runTransaction, serverTimestamp } from "firebase/firestore";
 import { firebaseClient } from "@/integrations/firebase/client";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { tempos, ordenarPlanos, type Plano, type Grupo } from "./model";
 import type { Dados, Evento } from "./Programacao";
 import { AgendaSemanal, cycleLabel } from "./AgendaSemanal";
+import { ImportarAgendamento } from "./ImportarAgendamento";
 import { validateProgramming, canonical, eventPlan, planOptions } from "./validation";
 
 const days=[["seg","Segunda"],["ter","Terça"],["qua","Quarta"],["qui","Quinta"],["sex","Sexta"],["sab","Sábado"],["dom","Domingo"]];
@@ -28,7 +29,7 @@ export function EditorProgramacao({semaforo,initial,grupos,onClose,diagram}:Prop
   const [day,setDay]=useState("seg");
   const [hour,setHour]=useState("06:00");
   const [eventId,setEventId]=useState("");
-  const [source,setSource]=useState("");
+  const [importOpen,setImportOpen]=useState(false);
   const [reason,setReason]=useState("");
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
@@ -62,18 +63,6 @@ export function EditorProgramacao({semaforo,initial,grupos,onClose,diagram}:Prop
     const keys=day==="todos"?days.map(d=>d[0]):day==="uteis"?days.slice(0,5).map(d=>d[0]):day==="fim"?["sab","dom"]:day==="seg_sab"?days.slice(0,6).map(d=>d[0]):[day];
     if(keys.some(k=>(agenda[k]??[]).some(e=>e.hora===hour))){toast.error("Já existe um plano neste horário em pelo menos um dia selecionado.");return;}
     setAgenda(a=>{const n={...a};for(const k of keys)n[k]=[...(a[k]??[]),{hora:hour,nomePlano:label(p)}].sort((x,y)=>x.hora.localeCompare(y.hora));return n;});
-  }
-  async function importAgenda(){
-    if(!source.trim()||source.trim()===semaforo.key)return;
-    setBusy(true);
-    try{
-      const s=await getDoc(doc(firebaseClient().db,"programacao",source.trim()));
-      if(!s.exists())throw new Error("Programação de origem não encontrada.");
-      const a=s.data().agendamento??{};
-      const errors=validateProgramming(plans,a);
-      if(errors.length)throw new Error(errors[0]);
-      if(window.confirm("Substituir o agendamento do rascunho pelo importado?"))setAgenda(structuredClone(a));
-    }catch(e){toast.error(e instanceof Error?e.message:"Não foi possível importar.");}finally{setBusy(false);}
   }
   async function save(){
     if(busy)return;
@@ -118,9 +107,10 @@ export function EditorProgramacao({semaforo,initial,grupos,onClose,diagram}:Prop
     <div className="rounded-xl border bg-card p-4 space-y-3"><h3 className="font-semibold">Agendamento semanal</h3>
       <div className="flex flex-wrap gap-2"><select aria-label="Dia" className="border rounded p-2 bg-background" value={day} onChange={e=>setDay(e.target.value)}>{days.map(([k,n])=><option key={k} value={k}>{n}</option>)}<option value="uteis">Seg a Sex</option><option value="seg_sab">Seg a Sáb</option><option value="fim">Sáb e Dom</option><option value="todos">Todos os dias</option></select><input aria-label="Horário" type="time" className="border rounded p-2" value={hour} onChange={e=>setHour(e.target.value)}/><select aria-label="Plano do agendamento" className="border rounded p-2 bg-background" value={eventId} onChange={e=>setEventId(e.target.value)}><option value="">Selecionar plano</option>{ordenarPlanos(plans).map(p=><option key={p.planId} value={p.planId}>{label(p).toUpperCase()} — {cycleLabel(label(p),plans)}</option>)}</select><Button onClick={addEvent}>Adicionar horário</Button></div>
       <AgendaSemanal agenda={agenda} plans={plans} onRemove={(day,index)=>setAgenda(a=>({...a,[day]:(a[day]??[]).filter((_,j)=>j!==index)}))}/>
-      <div className="flex flex-wrap gap-2"><input className="border rounded px-3 py-2" aria-label="ID do semáforo de origem" placeholder="ID do documento, ex. S045" value={source} onChange={e=>setSource(e.target.value)}/><Button variant="outline" onClick={importAgenda}>Importar agendamento</Button></div>
+      <Button type="button" variant="outline" onClick={()=>setImportOpen(true)}>Importar agendamento</Button>
     </div>
     <div className="rounded-xl border bg-card p-4 space-y-3"><label className="block">Observações<textarea className={field} rows={3} value={notes} onChange={e=>setNotes(e.target.value.toUpperCase())}/></label><label className="block">Motivo da edição (obrigatório)<textarea className={field} rows={2} value={reason} onChange={e=>setReason(e.target.value.toUpperCase())}/></label>{error&&<p role="alert" className="text-red-700 whitespace-pre-wrap text-sm">{error}</p>}<div className="flex gap-2"><Button onClick={save}>{busy?"Salvando...":"Confirmar e salvar"}</Button><Button variant="outline" onClick={()=>{if(window.confirm("Descartar o rascunho?"))onClose();}}>Cancelar edição</Button></div></div>
     </fieldset>
+    {importOpen&&<ImportarAgendamento destination={semaforo.key} plans={plans} onClose={()=>setImportOpen(false)} onImport={next=>{setAgenda(next);setImportOpen(false);toast.success("Agendamento importado para o rascunho. Confirme e salve a programação para gravar.");}}/>}
   </section>;
 }
