@@ -24,7 +24,7 @@ export function AuthShell({
     <div className="auth-backdrop flex min-h-screen flex-col bg-background px-5 py-10 sm:px-8">
       <header className="mx-auto w-full max-w-md">
         <Link to="/" className="auth-wordmark text-lg font-semibold text-foreground no-underline">
-          Verdejante
+          Simulador Semafórico
         </Link>
       </header>
 

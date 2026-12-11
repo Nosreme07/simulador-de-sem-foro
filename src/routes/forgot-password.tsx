@@ -6,21 +6,21 @@ import { AuthShell } from "@/components/auth/AuthShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { describeAuthError } from "@/lib/auth-messages";
-import { supabase } from "@/integrations/supabase/client";
+import { sendPasswordResetEmail } from "firebase/auth";
+import { firebaseClient } from "@/integrations/firebase/client";
 
 export const Route = createFileRoute("/forgot-password")({
   head: () => ({
     meta: [
-      { title: "Recuperar senha — Verdejante" },
+      { title: "Recuperar senha — Simulador Semafórico" },
       {
         name: "description",
-        content: "Receba um link por e-mail para criar uma nova senha Verdejante.",
+        content: "Receba um link por e-mail para criar uma nova senha Simulador Semafórico.",
       },
-      { property: "og:title", content: "Recuperar senha — Verdejante" },
+      { property: "og:title", content: "Recuperar senha — Simulador Semafórico" },
       {
         property: "og:description",
-        content: "Receba um link por e-mail para criar uma nova senha Verdejante.",
+        content: "Receba um link por e-mail para criar uma nova senha Simulador Semafórico.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -38,18 +38,13 @@ function ForgotPasswordPage() {
     event.preventDefault();
     setSubmitting(true);
 
-    const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/reset-password`,
-    });
-
-    if (error) {
-      setSubmitting(false);
-      toast.error(describeAuthError(error));
-      return;
-    }
-
-    setSent(true);
-    setSubmitting(false);
+    try {
+      await sendPasswordResetEmail(firebaseClient().auth, email.trim());
+      setSent(true);
+    } catch (error) {
+      if ((error as {code?: string}).code === "auth/user-not-found") setSent(true);
+      else toast.error("Não foi possível enviar o link. Tente novamente.");
+    } finally { setSubmitting(false); }
   }
 
   if (sent) {

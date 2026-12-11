@@ -7,21 +7,21 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/useAuth";
-import { describeAuthError } from "@/lib/auth-messages";
-import { supabase } from "@/integrations/supabase/client";
+import { signInWithEmailAndPassword } from "firebase/auth";
+import { firebaseClient } from "@/integrations/firebase/client";
 
 export const Route = createFileRoute("/login")({
   head: () => ({
     meta: [
-      { title: "Entrar — Verdejante" },
+      { title: "Entrar — Simulador Semafórico" },
       {
         name: "description",
-        content: "Entre na sua conta Verdejante com e-mail e senha.",
+        content: "Entre na sua conta Simulador Semafórico com e-mail e senha.",
       },
-      { property: "og:title", content: "Entrar — Verdejante" },
+      { property: "og:title", content: "Entrar — Simulador Semafórico" },
       {
         property: "og:description",
-        content: "Entre na sua conta Verdejante com e-mail e senha.",
+        content: "Entre na sua conta Simulador Semafórico com e-mail e senha.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -45,30 +45,19 @@ function LoginPage() {
     event.preventDefault();
     setSubmitting(true);
 
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-
-    if (error) {
-      setSubmitting(false);
-      toast.error(describeAuthError(error));
-      return;
-    }
-
-    toast.success("Bem-vindo de volta.");
-    void navigate({ to: "/", replace: true });
+    try {
+      await signInWithEmailAndPassword(firebaseClient().auth, email.trim(), password);
+      void navigate({ to: "/", replace: true });
+    } catch {
+      toast.error("Não foi possível entrar. Confira suas credenciais e tente novamente.");
+    } finally { setSubmitting(false); }
   }
 
   return (
     <AuthShell
       title="Entrar"
       subtitle="Use o e-mail e a senha da sua conta."
-      footer={
-        <>
-          Não tem uma conta?{" "}
-          <Link to="/signup" className="font-medium text-primary underline-offset-4 hover:underline">
-            Criar conta
-          </Link>
-        </>
-      }
+      footer="Acesso restrito a usuários autorizados."
     >
       <form onSubmit={handleSubmit} className="space-y-5">
         <div className="space-y-2">

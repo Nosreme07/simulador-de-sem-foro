@@ -202,3 +202,5 @@
     box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-ring) 22%, transparent);
   }
 }
+
+:root { --background: #f1f5f9; --foreground: #172333; --card: #ffffff; --card-foreground: #172333; --primary: #2f3b4c; --primary-foreground: #ffffff; --accent: #fed7aa; --accent-foreground: #7c2d12; --ring: #ea580c; --muted: #e2e8f0; --muted-foreground: #475569; --border: #cbd5e1; --input: #cbd5e1; --font-display: var(--font-sans); }

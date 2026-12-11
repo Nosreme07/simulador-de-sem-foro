@@ -79,16 +79,16 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Verdejante" },
+      { title: "Simulador Semafórico" },
       {
         name: "description",
-        content: "Entre com seu e-mail e senha para acessar sua conta Verdejante.",
+        content: "Entre com seu e-mail e senha para acessar sua conta Simulador Semafórico.",
       },
-      { name: "author", content: "Verdejante" },
-      { property: "og:title", content: "Verdejante" },
+      { name: "author", content: "Simulador Semafórico" },
+      { property: "og:title", content: "Simulador Semafórico" },
       {
         property: "og:description",
-        content: "Entre com seu e-mail e senha para acessar sua conta Verdejante.",
+        content: "Entre com seu e-mail e senha para acessar sua conta Simulador Semafórico.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
