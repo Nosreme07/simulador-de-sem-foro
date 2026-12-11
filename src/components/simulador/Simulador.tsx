@@ -1,74 +1,67 @@
-import { useEffect,useRef,useState } from "react";
-import { collection,doc,onSnapshot } from "firebase/firestore";
-import { firebaseClient } from "@/integrations/firebase/client";
-import { Button } from "@/components/ui/button";
-import { ordenarPlanos,segmentosDiagrama,type Grupo,type Plano } from "../programacao/model";
-import { estadoGrupo,cicloLocal,type Estado } from "./engine";
-import { MapaMovimentos, type VisualConfig } from "./MapaMovimentos";
-type Signal={key:string;id:string;endereco:string;subarea:string;grupos:Grupo[];latitude:string;longitude:string;visual:VisualConfig;legacy:Record<string,VisualConfig>};
+import {useEffect,useRef,useState} from "react";
+import {collection,doc,getDoc,onSnapshot} from "firebase/firestore";
+import {firebaseClient} from "@/integrations/firebase/client";
+import {Button} from "@/components/ui/button";
+import {Dialog,DialogContent,DialogTitle,DialogDescription} from "@/components/ui/dialog";
+import {estadoGrupo} from "./engine";
+import {MapaMovimentos,type VisualConfig} from "./MapaMovimentos";
+import {MapaRede} from "./MapaRede";
+import {NetworkDiagram} from "./NetworkDiagram";
+import {keyPlan,isSpecial,validCycle,normalizeOffset,type Signal,type NetworkSignal} from "./network";
+import type {Plano,Grupo} from "../programacao/model";
 const field="w-full rounded-md border bg-background px-3 py-2";
-const labels:Record<Estado,string>={verde:"VERDE",amarelo:"AMARELO",vermelho:"VERMELHO",apagado:"APAGADO","vermelho-piscante":"VERMELHO PISCANTE","amarelo-piscante":"AMARELO PISCANTE"};
-const colors={verde:"#00a651",amarelo:"#ffc000",vermelho:"#ef4444",apagado:"#64748b",geral:"#991b1b",piscante:"#ef4444"};
-function Luz({state,t}:{state:Estado;t:number}){
-  const flash=Math.floor(t)%2===0;
-  return <div className="flex flex-col items-center gap-2"><div className="flex flex-col gap-2 rounded-xl bg-slate-900 p-3 shadow-md" aria-label={labels[state]}>{(["vermelho","amarelo","verde"] as const).map(k=><div key={k} className="size-9 rounded-full border border-black/30" style={{background:state===k||(state===k+"-piscante"&&flash)?colors[k]:"#374151"}}/>)}</div><span className="text-xs font-semibold text-center">{labels[state]}</span></div>;
-}
+const planIds=[...Array.from({length:15},(_,i)=>String(i+1).padStart(2,"0")),"PISCANTE","APAGADO"];
 export function Simulador(){
-  const [signals,setSignals]=useState<Signal[]>([]);
-  const [search,setSearch]=useState("");
-  const [area,setArea]=useState("");
-  const [selected,setSelected]=useState("");
-  const [plans,setPlans]=useState<Plano[]>([]);
-  const [loaded,setLoaded]=useState("");
-  const [planId,setPlanId]=useState("");
-  const [listError,setListError]=useState("");
-  const [error,setError]=useState("");
-  const [running,setRunning]=useState(false);
-  const [speed,setSpeed]=useState(1);
-  const [elapsed,setElapsed]=useState(0);
-  const [customOffset,setCustomOffset]=useState<number|null>(null);
-  const [networkTab,setNetworkTab]=useState<"mapa"|"grupos">("mapa");
-  const clock=useRef(0);
-  const last=useRef<number|null>(null);
-  useEffect(()=>onSnapshot(collection(firebaseClient().db,"semaforos"),snap=>{setSignals(snap.docs.map(d=>{const v=d.data();return {key:d.id,id:String(v.id??d.id),endereco:String(v.endereco??""),subarea:String(v.subarea??"SEM SUBÁREA"),grupos:Array.isArray(v.grupos)?v.grupos:[],latitude:String(v.latitude??v.lat??v.Latitude??""),longitude:String(v.longitude??v.lng??v.Longitude??""),visual:v.posicoesVisuais??{},legacy:Object.fromEntries(Object.entries(v).filter(([k])=>k.startsWith("posicoesVisuais_"))) as Record<string,VisualConfig>};}).sort((a,b)=>a.id.localeCompare(b.id,"pt-BR",{numeric:true})));setListError("");},()=>setListError("NÃO FOI POSSÍVEL CARREGAR O ACERVO.")),[]);
-  useEffect(()=>{if(!selected)return;return onSnapshot(doc(firebaseClient().db,"programacao",selected),snap=>{const v=snap.data();setPlans(ordenarPlanos(Array.isArray(v?.planos)?v.planos:[]));setLoaded(selected);setError("");},()=>{setPlans([]);setLoaded(selected);setError("NÃO FOI POSSÍVEL CARREGAR A PROGRAMAÇÃO.");});},[selected]);
-  useEffect(()=>{
-    if(!running)return;
-    let frame=0;
-    last.current=performance.now();
-    const tick=(now:number)=>{if(last.current!==null)clock.current+=(now-last.current)*speed/1000;last.current=now;setElapsed(Math.floor(clock.current));frame=requestAnimationFrame(tick);};
-    frame=requestAnimationFrame(tick);
-    return ()=>{cancelAnimationFrame(frame);last.current=null;};
-  },[running,speed]);
-  function stop(){setRunning(false);clock.current=0;last.current=null;setElapsed(0);}
-  const sem=signals.find(s=>s.key===selected);
-  const current=loaded===selected?plans:[];
-  const plan=current.find(p=>String(p.planId)===planId)??current[0];
-  const special=!!plan&&["PISCANTE","APAGADO"].includes(String(plan.planId).toUpperCase());
-  const tc=plan?.tc??0;
-  const valid=!!plan&&(special||(Number.isSafeInteger(tc)&&tc>0&&tc<=3600));
-  const offset=customOffset??plan?.offset??0;
-  const groups=special?sem?.grupos??[]:plan?.groups??[];
-  const filtered=signals.filter(s=>(!area||s.subarea===area)&&[s.id,s.endereco,s.subarea].join(" ").toUpperCase().includes(search.trim()));
-  const local=plan?cicloLocal(plan,elapsed,offset):0;
-  const global=tc>0?Math.floor(elapsed)%tc:Math.floor(elapsed);
-  return <section className="space-y-4">
-    <div className="rounded-xl border bg-card p-4 space-y-3">
-      <h3 className="font-semibold">SIMULAÇÃO INDIVIDUAL</h3><p className="text-sm text-muted-foreground">Simulação local, sem comunicação com controladores reais. Alterações de defasagem não são gravadas no Firebase.</p>
-      {listError&&<p role="alert" className="text-red-700">{listError}</p>}
-      <div className="grid gap-2 md:grid-cols-2"><input className={field} placeholder="NÚMERO OU ENDEREÇO" aria-label="Pesquisar semáforo" value={search} onChange={e=>setSearch(e.target.value.toUpperCase())}/><select className={field} aria-label="Subárea" value={area} onChange={e=>setArea(e.target.value)}><option value="">TODAS AS SUBÁREAS</option>{Array.from(new Set(signals.map(s=>s.subarea))).sort().map(a=><option key={a}>{a}</option>)}</select></div>
-      <select className={field} aria-label="Semáforo" value={selected} onChange={e=>{stop();setSelected(e.target.value);setLoaded("");setPlans([]);setPlanId("");setCustomOffset(null);setError("");}}><option value="">SELECIONE O SEMÁFORO</option>{sem&&!filtered.some(s=>s.key===sem.key)&&<option value={sem.key}>{sem.id} — {sem.endereco}</option>}{filtered.map(s=><option key={s.key} value={s.key}>{s.id} — {s.endereco.toUpperCase()}</option>)}</select>
-      {selected&&loaded!==selected&&<p>CARREGANDO PLANOS...</p>}{error&&<p role="alert" className="text-red-700">{error}</p>}
-      {selected&&loaded===selected&&!error&&<select className={field} aria-label="Plano" value={plan?String(plan.planId):""} onChange={e=>{stop();setPlanId(e.target.value);setCustomOffset(null);}}>{!current.length&&<option value="">SEM PLANOS CADASTRADOS</option>}{current.map(p=><option key={p.planId} value={p.planId}>{["PISCANTE","APAGADO"].includes(String(p.planId).toUpperCase())?"MODO ":"PLANO "}{String(p.planId).toUpperCase()}{p.tc?" — TC: "+p.tc+"s":""}</option>)}</select>}
-    </div>
-    {plan&&<><div className="rounded-xl border bg-card p-4 space-y-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs text-muted-foreground">TEMPO DA SIMULAÇÃO</p><strong className="text-3xl tabular-nums">{global}s</strong></div><div className="text-sm"><p>CICLO: <b>{special?"SEM CICLO":tc+"s"}</b></p><p>DEFASAGEM: <b>{offset}s</b></p></div><div className="flex gap-2"><Button disabled={!valid||running||!groups.length} onClick={()=>setRunning(true)}>Iniciar</Button><Button variant="outline" disabled={!running} onClick={()=>setRunning(false)}>Pausar</Button><Button variant="destructive" onClick={stop}>Parar</Button></div></div>
-      <div className="flex flex-wrap items-end gap-3"><label className="text-sm">VELOCIDADE<select className={field} value={speed} onChange={e=>setSpeed(Number(e.target.value))}>{[1,2,5,10].map(n=><option key={n} value={n}>{n}x</option>)}</select></label>{!special&&<><label className="text-sm">DEFASAGEM DE TESTE (s)<input className={field} type="number" min={0} max={Math.max(0,tc-1)} value={offset} onChange={e=>{const n=Number(e.target.value);if(Number.isInteger(n)&&n>=0&&n<tc)setCustomOffset(n);}}/></label><Button variant="outline" onClick={()=>setCustomOffset(null)}>Restaurar defasagem</Button></>}</div>
-      {!valid&&<p role="alert" className="text-red-700">CICLO INVÁLIDO.</p>}
-      {!special&&valid&&<label className="block text-sm">POSIÇÃO NO CICLO<input className="w-full" type="range" min={0} max={tc-1} step={1} value={global} onChange={e=>{setRunning(false);clock.current=Number(e.target.value);setElapsed(clock.current);}}/></label>}
-    </div><div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-start"><div className="min-w-0 space-y-3">    {!special&&valid&&<div className="rounded-xl border bg-card p-4 space-y-3"><h3 className="font-semibold">DIAGRAMA SINCRONIZADO</h3><p className="text-xs text-muted-foreground">Cursor no tempo local do plano: {local}s (considerando a defasagem).</p><div className="overflow-x-auto"><div className="min-w-[460px]"><div className="flex"><span className="w-28 shrink-0"/><div className="relative h-7 flex-1">{Array.from({length:11},(_,i)=>i).map(i=><span key={i} className="absolute text-xs -translate-x-1/2" style={{left:i*10+"%"}}>{Math.round(tc*i/10)}</span>)}</div></div>{groups.map((g,i)=><div key={i} className="flex items-center py-2"><span className="w-40 shrink-0 text-xs">{g.id} — {sem?.grupos.find(x=>x.id===g.id)?.nome??g.name}</span><div className="relative h-6 flex-1 border">{segmentosDiagrama(g,tc).map(s=><div key={s.inicio} className="absolute h-full flex items-center justify-center text-[10px] font-semibold" title={s.fase+" "+(s.fim-s.inicio)+"s"} style={{left:s.inicio/tc*100+"%",width:(s.fim-s.inicio)/tc*100+"%",background:s.fase==="piscante"?"repeating-linear-gradient(135deg,#ef4444 0 3px,#fff 3px 6px)":colors[s.fase],color:s.fase==="amarelo"||s.fase==="piscante"?"#111827":"white"}}>{s.fim-s.inicio>=3?s.fim-s.inicio+"s":""}</div>)}<div className="absolute -top-2 -bottom-2 w-0.5 bg-slate-900 z-10" style={{left:local/tc*100+"%"}}/></div></div>)}</div></div></div>}
-    {special&&<div className="rounded-xl border bg-card p-4 font-semibold">MODO {String(plan.planId).toUpperCase()}</div>}
-    </div><div className="min-w-0 rounded-xl border bg-card p-3 space-y-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">PAINEL DA REDE</h3><div className="flex gap-1"><Button size="sm" variant={networkTab==="grupos"?"default":"outline"} onClick={()=>setNetworkTab("grupos")}>Grupos</Button><Button size="sm" variant={networkTab==="mapa"?"default":"outline"} onClick={()=>setNetworkTab("mapa")}>Mapa</Button></div></div>
-    {networkTab==="mapa"&&sem?<MapaMovimentos key={sem.key+":"+plan.planId} signal={sem} plan={plan} groups={groups} elapsed={elapsed} offset={offset}/>:<div className="rounded-xl border bg-card p-4 space-y-3"><h3 className="font-semibold">ESTADO DOS GRUPOS</h3>{!groups.length&&<p>NENHUM GRUPO DISPONÍVEL.</p>}<div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{groups.map((g,i)=><div key={g.id??i} className="rounded-lg border p-3 space-y-3 text-center"><h4 className="text-sm font-semibold">{g.id} — {sem?.grupos.find(x=>x.id===g.id)?.nome??g.nome??g.name??g.phase}</h4><Luz state={estadoGrupo(g,plan,elapsed,offset)} t={elapsed}/></div>)}</div></div>}
-    </div></div></>}
-  </section>;
+ const [signals,setSignals]=useState<Signal[]>([]),[area,setArea]=useState(""),[search,setSearch]=useState(""),[selected,setSelected]=useState(""),[planId,setPlanId]=useState("01");
+ const [items,setItems]=useState<NetworkSignal[]>([]),[busy,setBusy]=useState(false),[ready,setReady]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
+ const [running,setRunning]=useState(false),[speed,setSpeed]=useState(1),[elapsed,setElapsed]=useState(0),[tab,setTab]=useState<"mapa"|"grupos">("mapa"),[editor,setEditor]=useState("");
+ const clock=useRef(0);
+ useEffect(()=>onSnapshot(collection(firebaseClient().db,"semaforos"),snap=>{setSignals(snap.docs.map(d=>{const v=d.data();return {key:d.id,id:String(v.id??d.id),endereco:String(v.endereco??""),subarea:String(v.subarea??"SEM SUBÁREA"),grupos:Array.isArray(v.grupos)?v.grupos:[],latitude:String(v.latitude??v.lat??v.Latitude??""),longitude:String(v.longitude??v.lng??v.Longitude??""),visual:v.posicoesVisuais??{},legacy:Object.fromEntries(Object.entries(v).filter(([k])=>k.startsWith("posicoesVisuais_"))) as Record<string,VisualConfig>};}).sort((a,b)=>a.id.localeCompare(b.id,"pt-BR",{numeric:true})));setReady(true);},()=>{setReady(false);setError("NÃO FOI POSSÍVEL CONSULTAR O ACERVO.");}),[]);
+ useEffect(()=>{if(!running)return;let frame=0,last=performance.now();const tick=(now:number)=>{clock.current+=(now-last)*speed/1000;last=now;setElapsed(Math.floor(clock.current));frame=requestAnimationFrame(tick);};frame=requestAnimationFrame(tick);return()=>cancelAnimationFrame(frame);},[running,speed]);
+ function stop(){setRunning(false);clock.current=0;setElapsed(0);}
+ async function load(mode:"replace"|"add"|"all"){
+ if(busy)return;
+ const chosen=mode==="all"?signals:mode==="add"?signals.filter(s=>s.key===selected):selected?signals.filter(s=>s.key===selected):area?signals.filter(s=>s.subarea===area):[];
+ const targets=mode==="add"?chosen.filter(s=>!items.some(i=>i.signal.key===s.key)):chosen;
+ if(!targets.length){setError("SELECIONE UM SEMÁFORO OU SUBÁREA. VERIFIQUE SE JÁ ESTÁ NA REDE.");return;}
+ setBusy(true);setError("");setNotice("");stop();
+ try{
+ const next:NetworkSignal[]=[],skipped:string[]=[];
+ // Limit concurrent reads when loading the entire city.
+ for(let start=0;start<targets.length;start+=20){
+ const batch=await Promise.all(targets.slice(start,start+20).map(async signal=>{
+ try{const snap=await getDoc(doc(firebaseClient().db,"programacao",signal.key));const v=snap.data();const plans:Plano[]=Array.isArray(v?.planos)?v.planos:[];
+ const raw=plans.find(p=>keyPlan(p.planId)===planId);if(!raw||(!isSpecial(raw)&&!validCycle(raw)))return {signal};
+ const plan={...raw,planId:keyPlan(raw.planId)};
+ const globals:Grupo[]=Array.isArray(v?.grupos)?v.grupos:signal.grupos;
+ const groups=(isSpecial(plan)?globals:plan.groups??[]).map(g=>({...g,nome:globals.find(x=>x.id===g.id)?.nome??g.nome??g.name??g.phase}));
+ const visual=Object.keys(signal.visual).length?signal.visual:signal.legacy["posicoesVisuais_"+plan.planId]??{};
+ for(const [id,v] of Object.entries(visual))if(v.isSimulatedDuplicate&&!groups.some(g=>g.id===id))groups.push({id,nome:v.realName??id,start:v.start??0,verde:v.verde??0,vmPiscante:v.vmPiscante??0,yellow:v.yellow??3});
+ if(!groups.length)return {signal};
+ return {signal,entry:{signal,plan,groups,offset:validCycle(plan)?normalizeOffset(plan.offset??0,plan.tc!):0} as NetworkSignal};
+ }catch{return {signal};}
+ }));
+ for(const b of batch){if("entry" in b&&b.entry)next.push(b.entry);else skipped.push(b.signal.id);}
+ }
+ if(!next.length){setError("NENHUM SEMÁFORO COM O PLANO SELECIONADO E DADOS VÁLIDOS. A REDE ANTERIOR FOI PRESERVADA.");return;}
+ setItems(old=>mode==="add"?[...old,...next]:next);
+ if(skipped.length)setNotice(skipped.length+" SEMÁFORO(S) NÃO CARREGADOS (PLANO AUSENTE, INVÁLIDO OU FALHA DE LEITURA): "+skipped.join(", "));
+ }finally{setBusy(false);}
+ }
+ const effective=items.map(i=>({...i,signal:signals.find(s=>s.key===i.signal.key)??i.signal}));
+ const cycles=[...new Set(items.filter(i=>validCycle(i.plan)).map(i=>i.plan.tc!))];
+ const filtered=signals.filter(s=>(!area||s.subarea===area||s.key===selected)&&[s.id,s.endereco,s.subarea].join(" ").toUpperCase().includes(search.trim()));
+ const editing=effective.find(i=>i.signal.key===editor);
+ function offset(key:string,n:number){setItems(old=>old.map(i=>i.signal.key===key?{...i,offset:n}:i));}
+ function reorder(key:string,d:number){setItems(old=>{const i=old.findIndex(x=>x.signal.key===key),j=i+d;if(i<0||j<0||j>=old.length)return old;const next=[...old];[next[i],next[j]]=[next[j],next[i]];return next;});}
+ return <section className="space-y-4">
+ <div className="rounded-xl border bg-card p-4 space-y-3"><h3 className="font-semibold">CARREGAR REDE SEMAFÓRICA</h3><p className="text-xs text-muted-foreground">Simulação local. Offsets de teste não alteram a programação oficial.</p>
+ <div className="grid gap-3 lg:grid-cols-3"><label className="text-xs">SUBÁREA<select className={field} value={area} disabled={busy} onChange={e=>{setArea(e.target.value);setSelected("");}}><option value="">SELECIONE UMA SUBÁREA</option>{Array.from(new Set(signals.map(s=>s.subarea))).sort().map(a=><option key={a}>{a}</option>)}</select></label><div><label className="text-xs">SEMÁFORO ESPECÍFICO<input className={field} placeholder="NÚMERO OU ENDEREÇO" value={search} onChange={e=>setSearch(e.target.value.toUpperCase())}/></label><select className={field} value={selected} disabled={busy} onChange={e=>{setSelected(e.target.value);if(e.target.value)setArea("");}}><option value="">SELECIONE O SEMÁFORO</option>{signals.find(s=>s.key===selected)&&!filtered.some(s=>s.key===selected)&&<option value={selected}>{signals.find(s=>s.key===selected)?.id}</option>}{filtered.map(s=><option key={s.key} value={s.key}>{s.id} — {s.endereco.toUpperCase()}</option>)}</select></div><label className="text-xs">PLANO<select className={field} value={planId} disabled={busy} onChange={e=>setPlanId(e.target.value)}>{planIds.map(id=><option key={id} value={id}>{["PISCANTE","APAGADO"].includes(id)?"MODO ":"PLANO "}{id}</option>)}</select></label></div>
+ <div className="flex flex-wrap gap-2"><Button disabled={!ready||busy||(!area&&!selected)} onClick={()=>load("replace")}>Carregar</Button><Button disabled={!ready||busy||!selected} className="bg-green-700 text-white" onClick={()=>load("add")}>+ Adicionar</Button><Button variant="outline" disabled={!ready||busy||!signals.length} onClick={()=>load("all")}>Carregar toda a rede</Button></div>
+ {busy&&<p>CARREGANDO PROGRAMAÇÕES...</p>}{error&&<p role="alert" className="text-sm text-red-700">{error}</p>}{notice&&<p className="text-xs text-amber-800 break-words">{notice}</p>}</div>
+ {items.length>0&&<><div className="rounded-lg bg-[#2f3b4c] text-white p-3 flex flex-wrap items-center justify-center gap-3"><span className="text-sm">TC: {cycles.length===1?cycles[0]+"s":cycles.length?"CICLOS DISTINTOS":"SEM CICLO"}</span><strong className="text-lg text-emerald-300 tabular-nums">TEMPO: {cycles.length===1?elapsed%cycles[0]:elapsed}s</strong><span className="text-xs">{items.length} SEMÁFORO(S)</span>{[1,2,5,10].map(n=><Button key={n} size="sm" variant={speed===n?"default":"outline"} className={speed===n?"bg-blue-600 text-white":"text-slate-900"} onClick={()=>setSpeed(n)}>{n}x</Button>)}<Button size="sm" className="bg-emerald-600 text-white" onClick={()=>setRunning(v=>!v)}>{running?"Pausar":"Iniciar"}</Button><Button size="sm" variant="destructive" onClick={stop}>Parar</Button></div>
+ {cycles.length>1&&<p role="alert" className="rounded border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900">CICLOS DIFERENTES: {cycles.join(", ")}s. Todos usam o mesmo relógio, mas cada semáforo respeita seu próprio ciclo. Não há um TC global único.</p>}
+ <div className="grid gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-start"><div className="space-y-3 min-w-0">{effective.map(item=><NetworkDiagram key={item.signal.key} item={item} time={elapsed} onOffset={n=>offset(item.signal.key,n)} onRemove={()=>{setItems(old=>old.filter(i=>i.signal.key!==item.signal.key));stop();}} onMove={d=>reorder(item.signal.key,d)} onEdit={()=>{setRunning(false);setEditor(item.signal.key);}}/>)}</div><div className="rounded-xl border bg-card p-3 min-w-0 space-y-3"><div className="flex items-center justify-between gap-2"><strong className="text-sm">PAINEL DA REDE</strong><div className="flex gap-1"><Button size="sm" variant={tab==="grupos"?"default":"outline"} onClick={()=>setTab("grupos")}>Grupos</Button><Button size="sm" variant={tab==="mapa"?"default":"outline"} onClick={()=>setTab("mapa")}>Mapa</Button></div></div>{tab==="mapa"?<MapaRede items={effective} time={elapsed} onEdit={key=>{setRunning(false);setEditor(key);}}/>:<div className="space-y-3">{effective.map(item=><div key={item.signal.key}><h4 className="font-semibold text-sm">{item.signal.id} — {item.signal.endereco}</h4>{item.groups.map((g,i)=>{const phase=estadoGrupo(g,item.plan,elapsed,item.offset);return <p className="text-xs border rounded p-2 my-1" key={g.id??i}>{g.id} — {g.nome??g.name} · <b>{phase.toUpperCase()}</b></p>;})}</div>)}</div>}</div></div></>}
+ {editing&&<Dialog open onOpenChange={v=>{if(!v&&window.confirm("Fechar editor? Alterações não salvas serão descartadas."))setEditor("");}}><DialogContent className="w-[96vw] max-w-[1100px] max-h-[92vh] overflow-y-auto"><DialogTitle>EDITOR DE POSIÇÕES — {editing.signal.id}</DialogTitle><DialogDescription>Selecione e arraste os símbolos; salve as posições para compartilhar com o Flutter.</DialogDescription><MapaMovimentos key={editing.signal.key+":"+editing.plan.planId} signal={editing.signal} plan={editing.plan} groups={editing.groups} elapsed={elapsed} offset={editing.offset}/><Button variant="outline" onClick={()=>{if(window.confirm("Fechar editor? Alterações não salvas serão descartadas."))setEditor("");}}>Fechar editor</Button></DialogContent></Dialog>}
+ </section>;
 }
