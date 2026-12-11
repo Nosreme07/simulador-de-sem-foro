@@ -3,13 +3,21 @@ import { collection, doc, onSnapshot, type Timestamp } from "firebase/firestore"
 import { firebaseClient } from "@/integrations/firebase/client";
 import { Button } from "@/components/ui/button";
 import { EditorProgramacao } from "./EditorProgramacao";
-import { segmentos, tempos, ordenarPlanos, faixasEstagios, type Grupo, type Plano, type Fase } from "./model";
+import { segmentosDiagrama, tempos, ordenarPlanos, faixasEstagios, type Grupo, type Plano, type FaseDiagrama } from "./model";
 
 type Semaforo={key:string;id:string;endereco:string;subarea:string;grupos:Grupo[]};
 export type Evento={hora:string;nomePlano:string};
 export type Dados={grupos?:Grupo[];planos?:Plano[];agendamento?:Record<string,Evento[]>;observacoes?:string;ultima_atualizacao?:Timestamp;motivo_edicao?:string;usuario_edicao?:string;subarea?:string};
 const dias=[["seg","Segunda"],["ter","Terça"],["qua","Quarta"],["qui","Quinta"],["sex","Sexta"],["sab","Sábado"],["dom","Domingo"]];
-const cor:Record<Fase,string>={verde:"#00a651",piscante:"#ef4444",amarelo:"#ffc000",vermelho:"#ef4444",apagado:"#64748b"};
+const cor:Record<FaseDiagrama,string>={verde:"#00a651",piscante:"#ef4444",amarelo:"#ffc000",vermelho:"#ef4444",geral:"#991b1b",apagado:"#64748b"};
+const phaseLabel:Record<FaseDiagrama,string>={verde:"Verde",piscante:"Vermelho piscante",amarelo:"Amarelo",vermelho:"Vermelho",geral:"Vermelho geral",apagado:"Apagado"};
+function phaseFill(f:FaseDiagrama){
+  return f==="piscante"?"repeating-linear-gradient(135deg,#ef4444 0 3px,#fff 3px 6px)":cor[f];
+}
+function nomeGrupo(g:Grupo,grupos:Grupo[]){
+  const global=grupos.find(x=>x.id===g.id);
+  return [g.id,global?.nome||global?.name||g.nome||g.name||g.phase].filter(Boolean).join(" — ");
+}
 const field="w-full rounded-md border bg-background px-3 py-2";
 const titulo=(p:Plano)=>p.type==="special"?p.planId:"Plano "+p.planId;
 export function Diagrama({plan,grupos}:{plan:Plano;grupos:Grupo[]}){
@@ -21,14 +29,23 @@ export function Diagrama({plan,grupos}:{plan:Plano;grupos:Grupo[]}){
   const minor=Math.max(1,Math.ceil(tc/360));
   const marks=Array.from({length:Math.ceil(tc/minor)},(_,i)=>i*minor).concat(tc);
   const rows=plan.groups??[];
+  const gridBackground={backgroundImage:`linear-gradient(to right,rgba(71,85,105,.18) 1px,transparent 1px),linear-gradient(to right,rgba(71,85,105,.34) 1px,transparent 1px)`,backgroundSize:`${minor/tc*100}% 100%,${major/tc*100}% 100%`};
+  const cellColors=["text-slate-800","bg-slate-100 text-slate-800","bg-slate-100 text-slate-800","bg-green-100 text-green-800","bg-red-100 text-red-800","bg-yellow-100 text-yellow-900","bg-red-200 text-red-900"];
   return <div className="space-y-4">
-    <div className="flex flex-wrap gap-2 text-xs">{(["verde","amarelo","vermelho","piscante","apagado"] as Fase[]).map(f=><span key={f} className="flex items-center gap-1"><span className="inline-block size-3 rounded" style={{background:f==="piscante"?"repeating-linear-gradient(90deg,#ef4444 0 4px,#fff 4px 8px)":cor[f]}}/>{f==="piscante"?"Vermelho piscante":f}</span>)}</div>
-    <div className="overflow-x-auto"><div className="min-w-[680px]">
-      <div className="flex items-center mb-4"><div className="w-40 shrink-0 text-xs font-semibold">Grupo / tempo (s)</div><div className="relative h-10 flex-1 mx-3 border-b border-slate-700">{ticks.map(t=><span key={t} className="absolute top-0 text-xs -translate-x-1/2 tabular-nums" style={{left:(t/tc*100)+"%"}}>{t}</span>)}{marks.map(t=><span key={t} className="absolute bottom-0 border-l border-slate-600" style={{left:(t/tc*100)+"%",height:t%major===0||t===tc?14:t%5===0?9:5}}/>)}</div></div>
-      {rows.map((g,i)=><div key={i} className="flex items-center min-h-12"><div className="w-40 shrink-0 text-xs pr-2"><strong>{g.id}</strong> {grupos.find(x=>x.id===g.id)?.nome??g.name??g.phase}</div><div className="relative h-7 flex-1 mx-3 bg-slate-100 border rounded-sm">{segmentos(g,tc).map(s=><div key={s.inicio} title={s.fase+": "+s.inicio+"–"+s.fim+" s"} className="absolute top-0 h-full flex items-center justify-center text-[10px] font-semibold" style={{left:(s.inicio/tc*100)+"%",width:((s.fim-s.inicio)/tc*100)+"%",background:s.fase==="piscante"?"repeating-linear-gradient(135deg,#ef4444 0 3px,#fff 3px 6px)":cor[s.fase],color:s.fase==="amarelo"||s.fase==="piscante"?"#172333":"#fff"}}>{s.fase==="amarelo"?<span className="relative z-10 whitespace-nowrap text-[9px] font-bold">{s.fim-s.inicio}s</span>:s.fim-s.inicio>=Math.max(5,tc/25)?s.fim-s.inicio+"s":""}</div>)}</div></div>)}
-    <div className="flex items-center mt-2"><div className="w-40 shrink-0 text-xs text-slate-600">Início dos estágios</div><div className="relative h-9 flex-1 mx-3">{faixasEstagios(rows,tc).map(s=><div key={s.start} className="absolute top-0 border-t-2 border-x border-blue-500 text-blue-700 text-center text-[10px] pt-1" style={{left:(s.start/tc*100)+"%",width:((s.end-s.start)/tc*100)+"%"}} title={"Estágio "+s.stages.join(" / ")+" — início "+s.start+"s"}>Estágio {s.stages.join(" / ")}</div>)}</div></div>
+    <div className="flex flex-wrap gap-3 text-xs">{(["verde","amarelo","vermelho","piscante","geral","apagado"] as FaseDiagrama[]).map(f=><span key={f} className="flex items-center gap-1"><span className="inline-block size-3 rounded" style={{background:phaseFill(f)}}/>{phaseLabel[f]}</span>)}</div>
+    <div className="overflow-x-auto"><div className="min-w-[780px] px-2">
+      <div className="flex items-center"><div className="w-40 shrink-0 text-xs font-semibold">Grupo / tempo (s)</div><div className="relative h-10 flex-1 mx-3 border-b border-slate-700">{ticks.map(t=><span key={t} className="absolute top-0 text-xs -translate-x-1/2 tabular-nums" style={{left:(t/tc*100)+"%"}}>{t}</span>)}{marks.map(t=><span key={t} className="absolute bottom-0 border-l border-slate-600" style={{left:(t/tc*100)+"%",height:t%major===0||t===tc?14:t%5===0?9:5}}/>)}</div></div>
+      {rows.map((g,i)=><div key={i} className="flex items-stretch min-h-14"><div className="w-40 shrink-0 text-xs pr-2 flex items-center font-semibold">{nomeGrupo(g,grupos)}</div><div className="relative flex-1 mx-3 border-r border-slate-300" style={gridBackground}>
+        <div className="absolute inset-x-0 top-1/2 h-5 -translate-y-1/2">
+          {segmentosDiagrama(g,tc).map(s=><div key={s.inicio} title={phaseLabel[s.fase]+": "+s.inicio+"–"+s.fim+" s ("+(s.fim-s.inicio)+"s)"} className="absolute top-0 h-full flex items-center justify-center border-y border-black/20 text-[10px] font-semibold" style={{left:(s.inicio/tc*100)+"%",width:((s.fim-s.inicio)/tc*100)+"%",background:phaseFill(s.fase),color:s.fase==="amarelo"||s.fase==="piscante"?"#172333":"#fff"}}>
+            {s.fim-s.inicio>0&&(s.fase==="amarelo"||s.fase==="geral"||s.fase==="piscante"||s.fim-s.inicio>=Math.max(5,tc/25))&&<span className="relative z-20 whitespace-nowrap text-[9px] font-bold px-px" style={{textShadow:s.fase==="piscante"?"0 0 2px white":undefined}}>{s.fim-s.inicio}s</span>}
+          </div>)}
+          <div aria-hidden="true" className="absolute inset-0 pointer-events-none z-10 opacity-40" style={gridBackground}/>
+        </div>
+      </div></div>)}
+      <div className="flex items-center mt-1"><div className="w-40 shrink-0 text-xs text-slate-600">Início dos estágios</div><div className="relative h-9 flex-1 mx-3">{faixasEstagios(rows,tc).map(s=><div key={s.start} className="absolute top-0 border-t-2 border-x border-blue-500 text-blue-700 text-center text-[10px] pt-1" style={{left:(s.start/tc*100)+"%",width:((s.end-s.start)/tc*100)+"%"}} title={"Estágio "+s.stages.join(" / ")+" — início "+s.start+"s"}>Estágio {s.stages.join(" / ")}</div>)}</div></div>
     </div></div>
-    <div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead><tr>{["Grupo","Estágio","Início","Verde","VM piscante","Amarelo","V. geral"].map(x=><th className="p-2 border-b" key={x}>{x}</th>)}</tr></thead><tbody>{rows.map((g,i)=>{const t=tempos(g,tc);return <tr key={i} className="border-b">{[g.id,g.stage??1,t.start,t.verde,t.piscante,t.amarelo,t.geral].map((v,j)=><td key={j} className="p-2">{v}</td>)}</tr>})}</tbody></table></div>
+    <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-sm text-center"><thead><tr>{["Grupo","Estágio","Início","Verde","VM piscante","Amarelo","V. geral"].map(x=><th className="p-2 border-b text-center" key={x}>{x}</th>)}</tr></thead><tbody>{rows.map((g,i)=>{const t=tempos(g,tc);return <tr key={i} className="border-b">{[nomeGrupo(g,grupos),g.stage??1,t.start,t.verde,t.piscante,t.amarelo,t.geral].map((v,j)=><td key={j} className="p-2 text-center"><span className={"inline-flex min-w-10 justify-center rounded px-2 py-1 font-medium tabular-nums "+cellColors[j]}>{v}</span></td>)}</tr>})}</tbody></table></div>
   </div>;
 }
 export function Programacao({onEditing}:{onEditing:(value:boolean)=>void}){

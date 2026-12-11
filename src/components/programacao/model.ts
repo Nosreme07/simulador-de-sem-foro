@@ -43,3 +43,21 @@ export function faixasEstagios(groups:Grupo[],tc:number){
   const points=[...starts.keys()].sort((a,b)=>a-b);
   return points.map((start,i)=>({start,end:points[i+1]??tc,stages:[...(starts.get(start)??[])].sort((a,b)=>a-b)}));
 }
+
+// Visual subdivision only: the general red interval remains physically red.
+export type FaseDiagrama = Fase | "geral";
+export function segmentosDiagrama(g:Grupo,tc:number){
+  if(!Number.isSafeInteger(tc)||tc<=0||tc>3600)return [];
+  const a=tempos(g,tc);
+  const result:{inicio:number;fim:number;fase:FaseDiagrama}[]=[];
+  for(let t=0;t<tc;t++){
+    const physical=fase(g,tc,t);
+    const elapsed=mod(t-a.start,tc);
+    const beginning=a.verde+a.piscante+a.amarelo;
+    const f:FaseDiagrama=physical==="vermelho"&&elapsed>=beginning&&elapsed<beginning+a.geral?"geral":physical;
+    const last=result[result.length-1];
+    if(last&&last.fase===f)last.fim=t+1;
+    else result.push({inicio:t,fim:t+1,fase:f});
+  }
+  return result;
+}
