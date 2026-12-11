@@ -1,0 +1,37 @@
+import { tempos, type Plano } from "./model";
+import type { Evento } from "./Programacao";
+export const planOptions=[...Array.from({length:15},(_,i)=>String(i+1).padStart(2,"0")),"PISCANTE","APAGADO"];
+export const eventPlan=(v:string)=>String(v).replace(/^(PLANO|MODO)\s+/i,"").trim();
+export function canonical(v:unknown):string {
+  if(v===null||typeof v!=="object")return JSON.stringify(v)??"undefined";
+  if(Array.isArray(v))return "["+v.map(canonical).join(",")+"]";
+  const o=v as Record<string,unknown>;
+  if(typeof o.toJSON==="function")return canonical((o.toJSON as ()=>unknown).call(v));
+  return "{"+Object.keys(o).sort().map(k=>JSON.stringify(k)+":"+canonical(o[k])).join(",")+"}";
+}
+export function validateProgramming(plans:Plano[],agenda:Record<string,Evento[]>):string[]{
+  const errors:string[]=[];
+  const ids=new Set<string>();
+  const integer=(v:number,min:number,max:number)=>Number.isSafeInteger(v)&&v>=min&&v<=max;
+  for(const p of plans){
+    const id=String(p.planId);
+    if(ids.has(id))errors.push("Plano duplicado: "+id);ids.add(id);
+    if(p.type==="special")continue;
+    const tc=p.tc??120,offset=p.offset??0;
+    if(!integer(tc,1,3600)||!integer(offset,0,tc-1)){errors.push("Plano "+id+": ciclo ou defasagem inválidos.");continue;}
+    if(!p.groups?.length)errors.push("Plano "+id+": não possui grupos.");
+    for(const g of p.groups??[]){
+      const t=tempos(g,tc);
+      if(!integer(g.stage??1,1,3600)||!integer(t.start,0,tc-1)||![t.verde,t.piscante,t.amarelo,t.geral].every(v=>integer(v,0,tc))||t.verde+t.piscante+t.amarelo+t.geral>tc)errors.push("Plano "+id+", grupo "+g.id+": tempos inválidos ou superiores ao ciclo.");
+    }
+  }
+  for(const [day,events] of Object.entries(agenda)){
+    if(!Array.isArray(events)){errors.push("Agendamento inválido: "+day);continue;}
+    const hours=new Set<string>();
+    for(const e of events){
+      if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(e.hora)||hours.has(e.hora)||!ids.has(eventPlan(e.nomePlano)))errors.push("Agendamento inválido: "+day+" "+e.hora);
+      hours.add(e.hora);
+    }
+  }
+  return errors;
+}

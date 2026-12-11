@@ -2,16 +2,17 @@ import { useEffect, useState } from "react";
 import { collection, doc, onSnapshot, type Timestamp } from "firebase/firestore";
 import { firebaseClient } from "@/integrations/firebase/client";
 import { Button } from "@/components/ui/button";
+import { EditorProgramacao } from "./EditorProgramacao";
 import { segmentos, tempos, type Grupo, type Plano, type Fase } from "./model";
 
 type Semaforo={key:string;id:string;endereco:string;subarea:string;grupos:Grupo[]};
-type Evento={hora:string;nomePlano:string};
-type Dados={grupos?:Grupo[];planos?:Plano[];agendamento?:Record<string,Evento[]>;observacoes?:string;ultima_atualizacao?:Timestamp;motivo_edicao?:string;usuario_edicao?:string;subarea?:string};
+export type Evento={hora:string;nomePlano:string};
+export type Dados={grupos?:Grupo[];planos?:Plano[];agendamento?:Record<string,Evento[]>;observacoes?:string;ultima_atualizacao?:Timestamp;motivo_edicao?:string;usuario_edicao?:string;subarea?:string};
 const dias=[["seg","Segunda"],["ter","Terça"],["qua","Quarta"],["qui","Quinta"],["sex","Sexta"],["sab","Sábado"],["dom","Domingo"]];
 const cor:Record<Fase,string>={verde:"#00a651",piscante:"#ef4444",amarelo:"#ffc000",vermelho:"#ef4444",apagado:"#64748b"};
 const field="w-full rounded-md border bg-background px-3 py-2";
 const titulo=(p:Plano)=>p.type==="special"?p.planId:"Plano "+p.planId;
-function Diagrama({plan,grupos}:{plan:Plano;grupos:Grupo[]}){
+export function Diagrama({plan,grupos}:{plan:Plano;grupos:Grupo[]}){
   const tc=plan.tc??120;
   if(plan.type==="special")return <div className="rounded-lg border p-5 text-center font-semibold">{plan.planId} — modo especial</div>;
   if(!Number.isSafeInteger(tc)||tc<=0||tc>3600)return <p role="alert">Ciclo inválido ou fora do limite de visualização.</p>;
@@ -26,7 +27,9 @@ function Diagrama({plan,grupos}:{plan:Plano;grupos:Grupo[]}){
     <div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead><tr>{["Grupo","Estágio","Início","Verde","VM piscante","Amarelo","V. geral"].map(x=><th className="p-2 border-b" key={x}>{x}</th>)}</tr></thead><tbody>{rows.map((g,i)=>{const t=tempos(g,tc);return <tr key={i} className="border-b">{[g.id,g.stage??1,t.start,t.verde,t.piscante,t.amarelo,t.geral].map((v,j)=><td key={j} className="p-2">{v}</td>)}</tr>})}</tbody></table></div>
   </div>;
 }
-export function Programacao(){
+export function Programacao({onEditing}:{onEditing:(value:boolean)=>void}){
+  const [editing,setEditing]=useState(false);
+  function toggleEdit(value:boolean){setEditing(value);onEditing(value);}
   const [sems,setSems]=useState<Semaforo[]>([]);
   const [search,setSearch]=useState("");
   const [area,setArea]=useState("");
@@ -53,15 +56,16 @@ export function Programacao(){
   const filtered=sems.filter(s=>(!area||s.subarea===area)&&[s.id,s.endereco,s.subarea].join(" ").toLowerCase().includes(search.toLowerCase()));
   return <section className="space-y-4">
     <div className="rounded-xl border bg-card p-4 space-y-3">
-      <div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">Selecionar semáforo</h3><span className="text-xs rounded bg-orange-100 text-orange-900 px-2 py-1">Consulta · migração em validação</span></div>
+      <div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">Selecionar semáforo</h3><span className="text-xs rounded bg-orange-100 text-orange-900 px-2 py-1">{editing?"Modo de edição":"Consulta"}</span></div>
       {listError&&<p role="alert" className="text-red-700">{listError}</p>}
       <div className="grid gap-3 md:grid-cols-2"><input className={field} aria-label="Pesquisar semáforo" placeholder="Número ou endereço" value={search} onChange={e=>setSearch(e.target.value)}/><select className={field} aria-label="Subárea" value={area} onChange={e=>setArea(e.target.value)}><option value="">Todas as subáreas</option>{Array.from(new Set(sems.map(s=>s.subarea))).sort().map(s=><option key={s}>{s}</option>)}</select></div>
-      <select className={field} aria-label="Semáforo" value={selected} onChange={e=>{setSelected(e.target.value);setPlanId("");setLoaded("");setData(null);setError("");}}><option value="">{ready?"Selecione um semáforo":"Carregando..."}</option>{sem&&!filtered.some(s=>s.key===sem.key)&&<option value={sem.key}>{sem.id} — {sem.endereco}</option>}{filtered.map(s=><option key={s.key} value={s.key}>{s.id} — {s.endereco}</option>)}</select>
+      <select className={field} aria-label="Semáforo" disabled={editing} value={selected} onChange={e=>{setSelected(e.target.value);setPlanId("");setLoaded("");setData(null);setError("");}}><option value="">{ready?"Selecione um semáforo":"Carregando..."}</option>{sem&&!filtered.some(s=>s.key===sem.key)&&<option value={sem.key}>{sem.id} — {sem.endereco}</option>}{filtered.map(s=><option key={s.key} value={s.key}>{s.id} — {s.endereco}</option>)}</select>
       {sem&&<p className="text-sm text-muted-foreground">{sem.subarea} · {grupos.length} grupo(s) · {plans.length} plano(s)</p>}
     </div>
     {selected&&loaded!==selected&&<p>Carregando programação...</p>}
     {selected&&loaded===selected&&error&&<p role="alert" className="text-red-700">{error}</p>}
-    {sem&&loaded===selected&&!error&&<>
+    {sem&&loaded===selected&&!error&&editing?<EditorProgramacao key={selected} semaforo={sem} initial={current} grupos={grupos} onClose={()=>toggleEdit(false)} diagram={p=><Diagrama plan={p} grupos={grupos}/>} />:sem&&loaded===selected&&!error&&<>
+      <div className="flex justify-end"><Button onClick={()=>toggleEdit(true)}>Editar programação</Button></div>
       <div className="flex flex-wrap gap-2">{([["planos","Planos"],["agenda","Agendamento semanal"],["grupos","Grupos"]] as const).map(([v,t])=><Button key={v} variant={tab===v?"default":"outline"} onClick={()=>setTab(v)}>{t}</Button>)}</div>
       <div className="rounded-xl border bg-card p-4 space-y-4">
         {tab==="planos"?<>{plans.length===0?<p>Nenhum plano cadastrado neste semáforo.</p>:<><div className="flex flex-wrap gap-2">{plans.map(p=><Button key={p.planId} variant={p===plan?"default":"outline"} onClick={()=>setPlanId(String(p.planId))}>{titulo(p)}</Button>)}</div>{plan&&<><h3 className="font-semibold text-lg">{titulo(plan)}</h3>{plan.type!=="special"&&<div className="flex gap-6 text-sm"><span>Tempo de ciclo: <b>{plan.tc??120}s</b></span><span>Defasagem: <b>{plan.offset??0}s</b></span></div>}<Diagrama plan={plan} grupos={grupos}/></>}</>}</>:tab==="agenda"?<div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{dias.map(([k,n])=><div className="border rounded-lg p-3" key={k}><h4 className="font-semibold mb-2">{n}</h4>{(current?.agendamento?.[k]??[]).slice().sort((a,b)=>String(a.hora).localeCompare(String(b.hora))).map((e,i)=><div key={i} className="flex justify-between gap-2 text-sm border-t py-2"><b>{e.hora}</b><span>{e.nomePlano}</span></div>)}{!current?.agendamento?.[k]?.length&&<p className="text-xs text-muted-foreground">Sem agendamento</p>}</div>)}</div>:<ul className="space-y-2">{grupos.map((g,i)=><li key={i} className="border-b py-2"><b>{g.id}</b> — {g.nome??g.name??g.phase??"Sem nome"}</li>)}</ul>}

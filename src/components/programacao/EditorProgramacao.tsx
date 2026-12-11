@@ -1,0 +1,111 @@
+import { useState, type ReactNode } from "react";
+import { doc, getDoc, runTransaction, serverTimestamp } from "firebase/firestore";
+import { firebaseClient } from "@/integrations/firebase/client";
+import { Button } from "@/components/ui/button";
+import { toast } from "sonner";
+import { tempos, type Plano, type Grupo } from "./model";
+import type { Dados, Evento } from "./Programacao";
+import { validateProgramming, canonical, eventPlan, planOptions } from "./validation";
+
+const days=[["seg","Segunda"],["ter","Terça"],["qua","Quarta"],["qui","Quinta"],["sex","Sexta"],["sab","Sábado"],["dom","Domingo"]];
+const field="w-full rounded-md border bg-background px-3 py-2";
+const special=(id:string)=>id==="PISCANTE"||id==="APAGADO";
+const label=(p:Plano)=>(p.type==="special"?"MODO ":"PLANO ")+p.planId;
+const emptyPlan=(id:string,grupos:Grupo[]):Plano=>({planId:id,type:special(id)?"special":"normal",tc:special(id)?0:100,offset:0,groups:special(id)?[]:grupos.map(g=>({id:g.id??"",name:g.nome??g.name??"",phase:g.nome??g.name??"",stage:1,start:0,verde:0,vmPiscante:0,yellow:0,allRed:0}))});
+type Props={semaforo:{key:string;subarea:string;grupos:Grupo[]};initial:Dados|null;grupos:Grupo[];onClose:()=>void;diagram:(p:Plano)=>ReactNode};
+export function EditorProgramacao({semaforo,initial,grupos,onClose,diagram}:Props){
+  const [base]=useState(()=>canonical(initial));
+  const [baseGroups]=useState(()=>canonical(semaforo.grupos));
+  const [plans,setPlans]=useState<Plano[]>(()=>structuredClone(initial?.planos??[]));
+  const [agenda,setAgenda]=useState<Record<string,Evento[]>>(()=>structuredClone(initial?.agendamento??{}));
+  const [notes,setNotes]=useState(initial?.observacoes??"");
+  const [id,setId]=useState(String(plans[0]?.planId??""));
+  const [newId,setNewId]=useState("");
+  const [day,setDay]=useState("seg");
+  const [hour,setHour]=useState("06:00");
+  const [eventId,setEventId]=useState("");
+  const [source,setSource]=useState("");
+  const [reason,setReason]=useState("");
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const plan=plans.find(p=>String(p.planId)===id);
+  const options=planOptions.filter(x=>!plans.some(p=>String(p.planId)===x));
+  function patch(p:Partial<Plano>){setPlans(list=>list.map(x=>String(x.planId)===id?{...x,...p}:x));}
+  function add(copy:boolean){
+    if(!options.includes(newId))return;
+    const next=copy&&plan&&!special(newId)&&plan.type!=="special"?{...structuredClone(plan),planId:newId}:emptyPlan(newId,grupos);
+    setPlans(x=>[...x,next]);setId(newId);setNewId("");
+  }
+  function remove(){
+    if(!plan)return;
+    if(Object.values(agenda).flat().some(e=>eventPlan(e.nomePlano)===id)){toast.error("Remova primeiro os agendamentos que utilizam este plano.");return;}
+    if(!window.confirm("Excluir este plano do rascunho?"))return;
+    setPlans(x=>x.filter(p=>String(p.planId)!==id));setId("");
+  }
+  function addEvent(){
+    const p=plans.find(x=>String(x.planId)===eventId);
+    if(!p||!/^([01]\d|2[0-3]):[0-5]\d$/.test(hour)){toast.error("Selecione um plano e horário válidos.");return;}
+    const keys=day==="todos"?days.map(d=>d[0]):day==="uteis"?days.slice(0,5).map(d=>d[0]):day==="fim"?["sab","dom"]:day==="seg_sab"?days.slice(0,6).map(d=>d[0]):[day];
+    if(keys.some(k=>(agenda[k]??[]).some(e=>e.hora===hour))){toast.error("Já existe um plano neste horário em pelo menos um dia selecionado.");return;}
+    setAgenda(a=>{const n={...a};for(const k of keys)n[k]=[...(a[k]??[]),{hora:hour,nomePlano:label(p)}].sort((x,y)=>x.hora.localeCompare(y.hora));return n;});
+  }
+  async function importAgenda(){
+    if(!source.trim()||source.trim()===semaforo.key)return;
+    setBusy(true);
+    try{
+      const s=await getDoc(doc(firebaseClient().db,"programacao",source.trim()));
+      if(!s.exists())throw new Error("Programação de origem não encontrada.");
+      const a=s.data().agendamento??{};
+      const errors=validateProgramming(plans,a);
+      if(errors.length)throw new Error(errors[0]);
+      if(window.confirm("Substituir o agendamento do rascunho pelo importado?"))setAgenda(structuredClone(a));
+    }catch(e){toast.error(e instanceof Error?e.message:"Não foi possível importar.");}finally{setBusy(false);}
+  }
+  async function save(){
+    if(busy)return;
+    const errors=validateProgramming(plans,agenda);
+    if(errors.length){setError(errors.join("\n"));return;}
+    if(!reason.trim()){setError("Informe o motivo da edição.");return;}
+    if(!window.confirm("Salvar esta programação no Firebase compartilhado com o Flutter?"))return;
+    setBusy(true);setError("");
+    try{
+      const {db,auth}=firebaseClient();
+      const user=auth.currentUser;if(!user)throw new Error("Sessão encerrada.");
+      const ref=doc(db,"programacao",semaforo.key);
+      await runTransaction(db,async tx=>{
+        const current=await tx.get(ref);
+        const sem=await tx.get(doc(db,"semaforos",semaforo.key));
+        const profile=await tx.get(doc(db,"usuarios",user.uid));
+        const u=profile.data();
+        if(!u||String(u.status??"ATIVO").toUpperCase()!=="ATIVO"||!["admin","administrador","desenvolvedor","operador"].includes(String(u.perfil).toLowerCase()))throw new Error("Perfil sem autorização.");
+        if(!sem.exists()||canonical(sem.data().grupos??[])!==baseGroups)throw new Error("Os grupos do acervo mudaram. Cancele e reabra a edição.");
+        if(canonical(current.exists()?current.data():null)!==base)throw new Error("A programação foi alterada por outro usuário. Cancele e reabra para conferir os dados atuais.");
+        const payload={semaforo_id:semaforo.key,grupos,planos:plans,agendamento:agenda,observacoes:notes,subarea:String(sem.data().subarea??semaforo.subarea),ultima_atualizacao:serverTimestamp(),motivo_edicao:reason.trim().toUpperCase(),usuario_edicao:String(u.nomeCompleto??u.nome??user.email??user.uid).toUpperCase(),usuario_edicao_uid:user.uid};
+        // Replace the schedule map, including removed entries, without replacing unrelated fields.
+        if(current.exists())tx.update(ref,payload);else tx.set(ref,payload);
+      });
+      toast.success("Programação salva.");onClose();
+    }catch(e){setError(e instanceof Error?e.message:"Não foi possível salvar.");}finally{setBusy(false);}
+  }
+  return <section className="space-y-4">
+    <div className="rounded-xl border bg-orange-50 text-orange-950 p-4 text-sm">Rascunho: alterações não são gravadas até confirmar o salvamento. Revise os conflitos de movimentos e os intervalos de segurança com um responsável técnico antes de utilizar os planos em operação.</div>
+    <fieldset disabled={busy} className="space-y-4 min-w-0">
+    <div className="rounded-xl border bg-card p-4 space-y-4">
+      <h3 className="font-semibold">Planos semafóricos</h3>
+      <div className="flex flex-wrap gap-2">{plans.map(p=><Button key={p.planId} type="button" variant={String(p.planId)===id?"default":"outline"} onClick={()=>setId(String(p.planId))}>{label(p)}</Button>)}</div>
+      <div className="flex flex-wrap gap-2"><select className="rounded border bg-background px-3 py-2" aria-label="Novo plano" value={newId} onChange={e=>setNewId(e.target.value)}><option value="">Identificação disponível</option>{options.map(x=><option key={x}>{x}</option>)}</select><Button disabled={!newId} onClick={()=>add(false)}>Criar plano</Button><Button variant="outline" disabled={!newId||!plan} onClick={()=>add(true)}>Duplicar plano</Button></div>
+      {plan&&<><div className="flex flex-wrap items-center justify-between"><strong>{label(plan)}</strong><Button variant="destructive" onClick={remove}>Excluir plano</Button></div>
+        {plan.type!=="special"&&<><div className="grid grid-cols-2 gap-3">{([["tc","Ciclo (s)"],["offset","Defasagem (s)"]] as const).map(([k,t])=><label key={k}>{t}<input className={field} type="number" min={k==="tc"?1:0} max={3600} step={1} value={plan[k]??(k==="tc"?120:0)} onChange={e=>patch({[k]:e.target.value===""?NaN:Number(e.target.value)})}/></label>)}</div>
+        <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr>{["Grupo","Estágio","Início","Verde","VM piscante","Amarelo","V. geral"].map(h=><th key={h} className="p-2 text-left">{h}</th>)}</tr></thead><tbody>{(plan.groups??[]).map((g,i)=>{const t=tempos(g,plan.tc??120);const fields=[["stage",g.stage??1],["start",t.start],["verde",t.verde],["vmPiscante",t.piscante],["yellow",t.amarelo],["allRed",t.geral]] as const;return <tr key={i}><td className="p-2">{g.id} — {g.name??g.phase}</td>{fields.map(([k,v])=><td key={k} className="p-1"><input aria-label={(g.id??"Grupo")+" "+k} type="number" step={1} min={k==="stage"?1:0} className="w-20 border rounded p-2" value={Number.isFinite(v)?v:""} onChange={e=>patch({groups:(plan.groups??[]).map((x,j)=>j===i?{...x,[k]:e.target.value===""?NaN:Number(e.target.value)}:x)})}/></td>)}</tr>})}</tbody></table></div></>}
+        {diagram(plan)}
+      </>}
+    </div>
+    <div className="rounded-xl border bg-card p-4 space-y-3"><h3 className="font-semibold">Agendamento semanal</h3>
+      <div className="flex flex-wrap gap-2"><select aria-label="Dia" className="border rounded p-2 bg-background" value={day} onChange={e=>setDay(e.target.value)}>{days.map(([k,n])=><option key={k} value={k}>{n}</option>)}<option value="uteis">Seg a Sex</option><option value="seg_sab">Seg a Sáb</option><option value="fim">Sáb e Dom</option><option value="todos">Todos os dias</option></select><input aria-label="Horário" type="time" className="border rounded p-2" value={hour} onChange={e=>setHour(e.target.value)}/><select aria-label="Plano do agendamento" className="border rounded p-2 bg-background" value={eventId} onChange={e=>setEventId(e.target.value)}><option value="">Selecionar plano</option>{plans.map(p=><option key={p.planId} value={p.planId}>{label(p)}</option>)}</select><Button onClick={addEvent}>Adicionar horário</Button></div>
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{days.map(([k,n])=><div key={k} className="border rounded p-3"><b>{n}</b>{(agenda[k]??[]).map((e,i)=><div className="flex items-center gap-2 text-sm py-2 border-b" key={i}><span className="flex-1">{e.hora} · {e.nomePlano}</span><button className="text-red-700 underline" onClick={()=>setAgenda(a=>({...a,[k]:(a[k]??[]).filter((_,j)=>j!==i)}))}>Remover</button></div>)}</div>)}</div>
+      <div className="flex flex-wrap gap-2"><input className="border rounded px-3 py-2" aria-label="ID do semáforo de origem" placeholder="ID do documento, ex. S045" value={source} onChange={e=>setSource(e.target.value)}/><Button variant="outline" onClick={importAgenda}>Importar agendamento</Button></div>
+    </div>
+    <div className="rounded-xl border bg-card p-4 space-y-3"><label className="block">Observações<textarea className={field} rows={3} value={notes} onChange={e=>setNotes(e.target.value)}/></label><label className="block">Motivo da edição (obrigatório)<textarea className={field} rows={2} value={reason} onChange={e=>setReason(e.target.value)}/></label>{error&&<p role="alert" className="text-red-700 whitespace-pre-wrap text-sm">{error}</p>}<div className="flex gap-2"><Button onClick={save}>{busy?"Salvando...":"Confirmar e salvar"}</Button><Button variant="outline" onClick={()=>{if(window.confirm("Descartar o rascunho?"))onClose();}}>Cancelar edição</Button></div></div>
+    </fieldset>
+  </section>;
+}
