@@ -26,3 +26,20 @@ export function segmentos(g:Grupo,tc:number) {
   }
   return result;
 }
+
+export function ordenarPlanos(plans:Plano[]):Plano[]{
+  const rank=(p:Plano)=>{const s=String(p.planId).trim().toUpperCase();return /^\d+$/.test(s)?Number(s):s==="PISCANTE"?10000:s==="APAGADO"?10001:10002;};
+  return [...plans].sort((a,b)=>rank(a)-rank(b)||String(a.planId).localeCompare(String(b.planId),"pt-BR",{numeric:true}));
+}
+export function faixasEstagios(groups:Grupo[],tc:number){
+  if(!Number.isSafeInteger(tc)||tc<=0||tc>3600)return [];
+  const starts=new Map<number,Set<number>>();
+  for(const g of groups){
+    const t=tempos(g,tc),stage=g.stage??1;
+    if(!Number.isInteger(stage)||stage<1||!Number.isInteger(t.start)||t.verde<=0)continue;
+    const start=mod(t.start,tc);
+    const set=starts.get(start)??new Set<number>();set.add(stage);starts.set(start,set);
+  }
+  const points=[...starts.keys()].sort((a,b)=>a-b);
+  return points.map((start,i)=>({start,end:points[i+1]??tc,stages:[...(starts.get(start)??[])].sort((a,b)=>a-b)}));
+}

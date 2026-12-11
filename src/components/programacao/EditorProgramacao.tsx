@@ -3,7 +3,7 @@ import { doc, getDoc, runTransaction, serverTimestamp } from "firebase/firestore
 import { firebaseClient } from "@/integrations/firebase/client";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
-import { tempos, type Plano, type Grupo } from "./model";
+import { tempos, ordenarPlanos, type Plano, type Grupo } from "./model";
 import type { Dados, Evento } from "./Programacao";
 import { validateProgramming, canonical, eventPlan, planOptions } from "./validation";
 
@@ -16,11 +16,14 @@ type Props={semaforo:{key:string;subarea:string;grupos:Grupo[]};initial:Dados|nu
 export function EditorProgramacao({semaforo,initial,grupos,onClose,diagram}:Props){
   const [base]=useState(()=>canonical(initial));
   const [baseGroups]=useState(()=>canonical(semaforo.grupos));
-  const [plans,setPlans]=useState<Plano[]>(()=>structuredClone(initial?.planos??[]));
+  const [plans,setPlans]=useState<Plano[]>(()=>ordenarPlanos(structuredClone(initial?.planos??[])));
   const [agenda,setAgenda]=useState<Record<string,Evento[]>>(()=>structuredClone(initial?.agendamento??{}));
   const [notes,setNotes]=useState(initial?.observacoes??"");
   const [id,setId]=useState(String(plans[0]?.planId??""));
   const [newId,setNewId]=useState("");
+  const [openPlan,setOpenPlan]=useState<string|null>(null);
+  const [pending,setPending]=useState<string[]>([]);
+  const [savedDraft,setSavedDraft]=useState<string[]>([]);
   const [day,setDay]=useState("seg");
   const [hour,setHour]=useState("06:00");
   const [eventId,setEventId]=useState("");
@@ -29,18 +32,28 @@ export function EditorProgramacao({semaforo,initial,grupos,onClose,diagram}:Prop
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const plan=plans.find(p=>String(p.planId)===id);
+  const planEditing=openPlan===id;
+  const planPending=pending.includes(id);
+  function savePlan(){
+    if(!plan||!planEditing)return;
+    const errors=validateProgramming([plan],{});
+    if(errors.length){toast.error(errors[0]);return;}
+    setPending(x=>x.filter(v=>v!==id));setSavedDraft(x=>Array.from(new Set([...x,id])));setOpenPlan(null);toast.success("Plano salvo no rascunho. Confirme a programação para gravar no Firebase.");
+  }
+  function selectPlan(next:string){if(openPlan!==null&&pending.includes(openPlan)){toast.error("Salve o plano atual antes de trocar.");return;}setOpenPlan(null);setId(next);}
+  const inputColor=(k:string)=>k==="verde"?"bg-green-100 border-green-300 text-green-800":k==="yellow"?"bg-yellow-100 border-yellow-300 text-yellow-900":k==="vmPiscante"?"bg-red-100 border-red-300 text-red-800":k==="allRed"?"bg-red-100 border-red-300 text-red-800":"bg-slate-100 border-slate-300 text-slate-800";
   const options=planOptions.filter(x=>!plans.some(p=>String(p.planId)===x));
-  function patch(p:Partial<Plano>){setPlans(list=>list.map(x=>String(x.planId)===id?{...x,...p}:x));}
+  function patch(p:Partial<Plano>){if(!planEditing)return;setPending(x=>Array.from(new Set([...x,id])));setSavedDraft(x=>x.filter(v=>v!==id));setPlans(list=>list.map(x=>String(x.planId)===id?{...x,...p}:x));}
   function add(copy:boolean){
-    if(!options.includes(newId))return;
+    if(!options.includes(newId)||pending.length)return;
     const next=copy&&plan&&!special(newId)&&plan.type!=="special"?{...structuredClone(plan),planId:newId}:emptyPlan(newId,grupos);
-    setPlans(x=>[...x,next]);setId(newId);setNewId("");
+    setPlans(x=>ordenarPlanos([...x,next]));setId(newId);setOpenPlan(newId);setPending([newId]);setNewId("");
   }
   function remove(){
     if(!plan)return;
     if(Object.values(agenda).flat().some(e=>eventPlan(e.nomePlano)===id)){toast.error("Remova primeiro os agendamentos que utilizam este plano.");return;}
     if(!window.confirm("Excluir este plano do rascunho?"))return;
-    setPlans(x=>x.filter(p=>String(p.planId)!==id));setId("");
+    setPlans(x=>x.filter(p=>String(p.planId)!==id));setPending(x=>x.filter(v=>v!==id));setSavedDraft(x=>x.filter(v=>v!==id));setOpenPlan(null);setId(String(ordenarPlanos(plans.filter(p=>String(p.planId)!==id))[0]?.planId??""));
   }
   function addEvent(){
     const p=plans.find(x=>String(x.planId)===eventId);
@@ -63,6 +76,7 @@ export function EditorProgramacao({semaforo,initial,grupos,onClose,diagram}:Prop
   }
   async function save(){
     if(busy)return;
+    if(pending.length){setError("Salve o plano em edição antes de confirmar a programação.");return;}
     const errors=validateProgramming(plans,agenda);
     if(errors.length){setError(errors.join("\n"));return;}
     if(!reason.trim()){setError("Informe o motivo da edição.");return;}
@@ -80,7 +94,7 @@ export function EditorProgramacao({semaforo,initial,grupos,onClose,diagram}:Prop
         if(!u||String(u.status??"ATIVO").toUpperCase()!=="ATIVO"||!["admin","administrador","desenvolvedor","operador"].includes(String(u.perfil).toLowerCase()))throw new Error("Perfil sem autorização.");
         if(!sem.exists()||canonical(sem.data().grupos??[])!==baseGroups)throw new Error("Os grupos do acervo mudaram. Cancele e reabra a edição.");
         if(canonical(current.exists()?current.data():null)!==base)throw new Error("A programação foi alterada por outro usuário. Cancele e reabra para conferir os dados atuais.");
-        const payload={semaforo_id:semaforo.key,grupos,planos:plans,agendamento:agenda,observacoes:notes,subarea:String(sem.data().subarea??semaforo.subarea),ultima_atualizacao:serverTimestamp(),motivo_edicao:reason.trim().toUpperCase(),usuario_edicao:String(u.nomeCompleto??u.nome??user.email??user.uid).toUpperCase(),usuario_edicao_uid:user.uid};
+        const payload={semaforo_id:semaforo.key,grupos,planos:ordenarPlanos(plans),agendamento:agenda,observacoes:notes,subarea:String(sem.data().subarea??semaforo.subarea),ultima_atualizacao:serverTimestamp(),motivo_edicao:reason.trim().toUpperCase(),usuario_edicao:String(u.nomeCompleto??u.nome??user.email??user.uid).toUpperCase(),usuario_edicao_uid:user.uid};
         // Replace the schedule map, including removed entries, without replacing unrelated fields.
         if(current.exists())tx.update(ref,payload);else tx.set(ref,payload);
       });
@@ -88,20 +102,20 @@ export function EditorProgramacao({semaforo,initial,grupos,onClose,diagram}:Prop
     }catch(e){setError(e instanceof Error?e.message:"Não foi possível salvar.");}finally{setBusy(false);}
   }
   return <section className="space-y-4">
-    <div className="rounded-xl border bg-orange-50 text-orange-950 p-4 text-sm">Rascunho: alterações não são gravadas até confirmar o salvamento. Revise os conflitos de movimentos e os intervalos de segurança com um responsável técnico antes de utilizar os planos em operação.</div>
+    <div className="rounded-xl border bg-orange-50 text-orange-950 p-4 text-sm">Rascunho: Salvar plano valida e bloqueia os campos localmente. Somente Confirmar e salvar grava a programação no Firebase. Revise os conflitos de movimentos e os intervalos de segurança com um responsável técnico antes de utilizar os planos em operação.</div>
     <fieldset disabled={busy} className="space-y-4 min-w-0">
     <div className="rounded-xl border bg-card p-4 space-y-4">
       <h3 className="font-semibold">Planos semafóricos</h3>
-      <div className="flex flex-wrap gap-2">{plans.map(p=><Button key={p.planId} type="button" variant={String(p.planId)===id?"default":"outline"} onClick={()=>setId(String(p.planId))}>{label(p)}</Button>)}</div>
-      <div className="flex flex-wrap gap-2"><select className="rounded border bg-background px-3 py-2" aria-label="Novo plano" value={newId} onChange={e=>setNewId(e.target.value)}><option value="">Identificação disponível</option>{options.map(x=><option key={x}>{x}</option>)}</select><Button disabled={!newId} onClick={()=>add(false)}>Criar plano</Button><Button variant="outline" disabled={!newId||!plan} onClick={()=>add(true)}>Duplicar plano</Button></div>
-      {plan&&<><div className="flex flex-wrap items-center justify-between"><strong>{label(plan)}</strong><Button variant="destructive" onClick={remove}>Excluir plano</Button></div>
-        {plan.type!=="special"&&<><div className="grid grid-cols-2 gap-3">{([["tc","Ciclo (s)"],["offset","Defasagem (s)"]] as const).map(([k,t])=><label key={k}>{t}<input className={field} type="number" min={k==="tc"?1:0} max={3600} step={1} value={plan[k]??(k==="tc"?120:0)} onChange={e=>patch({[k]:e.target.value===""?NaN:Number(e.target.value)})}/></label>)}</div>
-        <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr>{["Grupo","Estágio","Início","Verde","VM piscante","Amarelo","V. geral"].map(h=><th key={h} className="p-2 text-left">{h}</th>)}</tr></thead><tbody>{(plan.groups??[]).map((g,i)=>{const t=tempos(g,plan.tc??120);const fields=[["stage",g.stage??1],["start",t.start],["verde",t.verde],["vmPiscante",t.piscante],["yellow",t.amarelo],["allRed",t.geral]] as const;return <tr key={i}><td className="p-2">{g.id} — {g.name??g.phase}</td>{fields.map(([k,v])=><td key={k} className="p-1"><input aria-label={(g.id??"Grupo")+" "+k} type="number" step={1} min={k==="stage"?1:0} className="w-20 border rounded p-2" value={Number.isFinite(v)?v:""} onChange={e=>patch({groups:(plan.groups??[]).map((x,j)=>j===i?{...x,[k]:e.target.value===""?NaN:Number(e.target.value)}:x)})}/></td>)}</tr>})}</tbody></table></div></>}
+      <div className="flex flex-wrap gap-2">{ordenarPlanos(plans).map(p=><Button key={p.planId} type="button" variant={String(p.planId)===id?"default":"outline"} className={String(p.planId)===id?"bg-[#2f3b4c] text-white ring-2 ring-orange-400 ring-offset-2":""} onClick={()=>selectPlan(String(p.planId))}>{label(p)}{pending.includes(String(p.planId))?" *":""}</Button>)}</div>
+      <div className="flex flex-wrap gap-2"><select className="rounded border bg-background px-3 py-2" aria-label="Novo plano" value={newId} onChange={e=>setNewId(e.target.value)}><option value="">Identificação disponível</option>{options.map(x=><option key={x}>{x}</option>)}</select><Button disabled={!newId||pending.length>0} onClick={()=>add(false)}>Criar plano</Button><Button variant="outline" disabled={!newId||!plan||pending.length>0} onClick={()=>add(true)}>Duplicar plano</Button></div>
+      {plan&&<><div className="flex flex-wrap items-center justify-between"><div><strong>{label(plan)}</strong>{savedDraft.includes(id)&&<span className="ml-2 text-xs text-green-700">Salvo no rascunho</span>}</div><div className="flex gap-2">{planEditing?<Button className="bg-green-700 text-white hover:bg-green-800" disabled={!planPending} onClick={savePlan}>Salvar plano</Button>:<Button onClick={()=>setOpenPlan(id)}>Editar plano</Button>}{planEditing&&!planPending&&<Button variant="outline" onClick={()=>setOpenPlan(null)}>Cancelar</Button>}<Button variant="destructive" onClick={remove}>Excluir plano</Button></div></div>
+        {plan.type!=="special"&&<><div className="grid grid-cols-2 gap-3">{([["tc","Ciclo (s)"],["offset","Defasagem (s)"]] as const).map(([k,t])=><label key={k}>{t}<input className={field} type="number" min={k==="tc"?1:0} max={3600} step={1} disabled={!planEditing} value={Number.isNaN(plan[k])?"":plan[k]??(k==="tc"?120:0)} onChange={e=>patch({[k]:e.target.value===""?NaN:Number(e.target.value)})}/></label>)}</div>
+        <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr>{["Grupo","Estágio","Início","Verde","VM piscante","Amarelo","V. geral"].map(h=><th key={h} className="p-2 text-left">{h}</th>)}</tr></thead><tbody>{(plan.groups??[]).map((g,i)=>{const t=tempos(g,plan.tc??120);const fields=[["stage",g.stage??1],["start",t.start],["verde",t.verde],["vmPiscante",t.piscante],["yellow",t.amarelo],["allRed",t.geral]] as const;return <tr key={i}><td className="p-2">{g.id} — {g.name??g.phase}</td>{fields.map(([k,v])=><td key={k} className="p-1"><input aria-label={(g.id??"Grupo")+" "+k} type="number" step={1} min={k==="stage"?1:0} disabled={!planEditing} className={"w-20 border rounded p-2 font-semibold disabled:opacity-80 "+inputColor(k)} value={Number.isFinite(v)?v:""} onChange={e=>patch({groups:(plan.groups??[]).map((x,j)=>j===i?{...x,[k]:e.target.value===""?NaN:Number(e.target.value)}:x)})}/></td>)}</tr>})}</tbody></table></div></>}
         {diagram(plan)}
       </>}
     </div>
     <div className="rounded-xl border bg-card p-4 space-y-3"><h3 className="font-semibold">Agendamento semanal</h3>
-      <div className="flex flex-wrap gap-2"><select aria-label="Dia" className="border rounded p-2 bg-background" value={day} onChange={e=>setDay(e.target.value)}>{days.map(([k,n])=><option key={k} value={k}>{n}</option>)}<option value="uteis">Seg a Sex</option><option value="seg_sab">Seg a Sáb</option><option value="fim">Sáb e Dom</option><option value="todos">Todos os dias</option></select><input aria-label="Horário" type="time" className="border rounded p-2" value={hour} onChange={e=>setHour(e.target.value)}/><select aria-label="Plano do agendamento" className="border rounded p-2 bg-background" value={eventId} onChange={e=>setEventId(e.target.value)}><option value="">Selecionar plano</option>{plans.map(p=><option key={p.planId} value={p.planId}>{label(p)}</option>)}</select><Button onClick={addEvent}>Adicionar horário</Button></div>
+      <div className="flex flex-wrap gap-2"><select aria-label="Dia" className="border rounded p-2 bg-background" value={day} onChange={e=>setDay(e.target.value)}>{days.map(([k,n])=><option key={k} value={k}>{n}</option>)}<option value="uteis">Seg a Sex</option><option value="seg_sab">Seg a Sáb</option><option value="fim">Sáb e Dom</option><option value="todos">Todos os dias</option></select><input aria-label="Horário" type="time" className="border rounded p-2" value={hour} onChange={e=>setHour(e.target.value)}/><select aria-label="Plano do agendamento" className="border rounded p-2 bg-background" value={eventId} onChange={e=>setEventId(e.target.value)}><option value="">Selecionar plano</option>{ordenarPlanos(plans).map(p=><option key={p.planId} value={p.planId}>{label(p)}</option>)}</select><Button onClick={addEvent}>Adicionar horário</Button></div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{days.map(([k,n])=><div key={k} className="border rounded p-3"><b>{n}</b>{(agenda[k]??[]).map((e,i)=><div className="flex items-center gap-2 text-sm py-2 border-b" key={i}><span className="flex-1">{e.hora} · {e.nomePlano}</span><button className="text-red-700 underline" onClick={()=>setAgenda(a=>({...a,[k]:(a[k]??[]).filter((_,j)=>j!==i)}))}>Remover</button></div>)}</div>)}</div>
       <div className="flex flex-wrap gap-2"><input className="border rounded px-3 py-2" aria-label="ID do semáforo de origem" placeholder="ID do documento, ex. S045" value={source} onChange={e=>setSource(e.target.value)}/><Button variant="outline" onClick={importAgenda}>Importar agendamento</Button></div>
     </div>
