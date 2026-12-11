@@ -35,6 +35,8 @@ export function Acervo() {
   const [draft,setDraft]=useState<Signal|null>(null);
   const [areaName,setAreaName]=useState<string|null>(null);
   const [busy,setBusy]=useState(false);
+  const [groupCount,setGroupCount]=useState("2");
+  const [originalGroups,setOriginalGroups]=useState<Group[]>([]);
   useEffect(()=>{
     const db=firebaseClient().db;
     const a=onSnapshot(collection(db,"semaforos"),snap=>{setSignals(snap.docs.map(d=>readSignal(d.id,d.data())).sort((a,b)=>a.id.localeCompare(b.id,"pt-BR",{numeric:true})));setReady(true);setError("");},()=>{setError("Não foi possível consultar os semáforos.");setReady(false);setSignals([]);});
@@ -45,27 +47,63 @@ export function Acervo() {
   const controllers=Array.from(new Set(signals.map(s=>s.tipo_controlador).filter(Boolean))).sort();
   const visible=signals.filter(s=>(!area||s.subarea===area)&&(!controller||s.tipo_controlador===controller)&&[s.id,s.endereco,s.bairro,s.subarea].join(" ").toLowerCase().includes(search.toLowerCase()));
   function change<K extends keyof Signal>(k:K,v:Signal[K]){setDraft(d=>d?{...d,[k]:v}:null);}
+  function openDraft(signal:Signal){
+    setOriginalGroups(signal.key?structuredClone(signal.grupos):[]);
+    setGroupCount(String(signal.grupos.length));
+    setDraft({...signal,grupos:structuredClone(signal.grupos)});
+  }
+  function resizeGroups(count:number){
+    if(!draft)return;
+    if(!Number.isInteger(count)||count<1||count>Math.max(100,originalGroups.length)){toast.error("Informe uma quantidade válida de grupos.");return;}
+    if(count<originalGroups.length){toast.error("Não é possível remover grupos existentes pelo contador. Preserve os vínculos da programação.");return;}
+    if(count<draft.grupos.length&&!window.confirm("Remover os últimos grupos ainda não cadastrados?"))return;
+    const groups=draft.grupos.slice(0,count);
+    const used=new Set([...originalGroups,...groups].map(g=>g.id));
+    while(groups.length<count){
+      let n=1;while(used.has("G"+n))n++;
+      const id="G"+n;used.add(id);groups.push({id,nome:""});
+    }
+    change("grupos",groups);setGroupCount(String(count));
+  }
   async function save(e:FormEvent){
     e.preventDefault(); if(!draft||busy)return;
     const d=draft;
     setBusy(true);
     try {
       if(!/^\d+(?:_\d+)?$/.test(d.id.trim())||!d.endereco.trim()||!d.tipo_controlador.trim()) throw new Error("Informe número, endereço e controlador válidos.");
-      if(!d.key && (!d.grupos.length||d.grupos.some(g=>!g.nome.trim()))) throw new Error("Preencha todos os grupos.");
+      if(!d.grupos.length||d.grupos.some(g=>!String(g.nome??"").trim())||new Set(d.grupos.map(g=>g.id)).size!==d.grupos.length) throw new Error("Preencha todos os grupos.");
       const db=firebaseClient().db;
       const key=d.key||"S"+d.id.trim();
       const ref=doc(db,"semaforos",key), prog=doc(db,"programacao",key);
+      const grupos=d.grupos.map(g=>({...g,id:g.id,nome:normalize(g.nome)}));
       const data={endereco:normalize(d.endereco),bairro:normalize(d.bairro),subarea:d.subarea,tipo_controlador:normalize(d.tipo_controlador),latitude:coordinate(d.latitude,90),longitude:coordinate(d.longitude,180)};
       await runTransaction(db,async tx=>{
         const current=await tx.get(ref); const programming=await tx.get(prog);
         if(d.key){
           if(!current.exists())throw new Error("Registro não encontrado.");
-          tx.update(ref,data);
-          if(programming.exists())tx.update(prog,{subarea:d.subarea});
+          const currentGroups=current.data().grupos??[];
+          if(JSON.stringify(currentGroups)!==JSON.stringify(originalGroups))throw new Error("Os grupos foram alterados por outro usuário. Reabra o cadastro.");
+          const changed=JSON.stringify(grupos)!==JSON.stringify(currentGroups);
+          tx.update(ref,{...data,grupos});
+          if(programming.exists()){
+            const saved=programming.data();
+            const plans=Array.isArray(saved.planos)?saved.planos:[];
+            const names=new Map(grupos.map(g=>[g.id,g.nome]));
+            const updatedPlans=plans.map(plan=>{
+              if(plan.type==="special"||["PISCANTE","APAGADO"].includes(String(plan.planId).toUpperCase()))return plan;
+              const rows=Array.isArray(plan.groups)?plan.groups:[];
+              const next=rows.map((g:Record<string,unknown>)=>names.has(String(g.id))?{...g,name:names.get(String(g.id)),phase:names.get(String(g.id))}:g);
+              // New groups remain inactive until their times are explicitly configured.
+              for(const g of grupos)if(!next.some((r:Record<string,unknown>)=>String(r.id)===g.id))next.push({id:g.id,name:g.nome,phase:g.nome,stage:1,start:0,verde:0,vmPiscante:0,yellow:0,allRed:0});
+              return {...plan,groups:next};
+            });
+            tx.update(prog,changed?{subarea:d.subarea,grupos,planos:updatedPlans,ultima_atualizacao:serverTimestamp(),motivo_edicao:"ATUALIZAÇÃO DE GRUPOS NO ACERVO",usuario_edicao:firebaseClient().auth.currentUser?.email??"USUÁRIO AUTENTICADO",usuario_edicao_uid:firebaseClient().auth.currentUser?.uid??""}:{subarea:d.subarea});
+          }else if(changed){
+            tx.set(prog,{semaforo_id:key,grupos,planos:[],subarea:d.subarea,ultima_atualizacao:serverTimestamp()});
+          }
         }else{
           if(current.exists()||programming.exists())throw new Error("Número já cadastrado ou programação existente.");
           if(signals.some(s=>s.id.replace(/^0+/,"")===d.id.trim().replace(/^0+/,"")))throw new Error("Número já cadastrado.");
-          const grupos=d.grupos.map(g=>({id:g.id,nome:normalize(g.nome)}));
           tx.set(ref,{...data,id:d.id.trim(),grupos,data_cadastro:serverTimestamp()});
           tx.set(prog,{semaforo_id:key,grupos,planos:[],subarea:d.subarea,ultima_atualizacao:serverTimestamp()});
         }
@@ -86,7 +124,7 @@ export function Acervo() {
   }
   return <section className="space-y-4">
     <div className="grid grid-cols-2 gap-3"><div className="rounded-xl border bg-card p-4"><p className="text-sm text-muted-foreground">Semáforos</p><strong className="text-2xl">{ready?signals.length:"—"}</strong></div><div className="rounded-xl border bg-card p-4"><p className="text-sm text-muted-foreground">Subáreas</p><strong className="text-2xl">{areasReady?areas.length:"—"}</strong></div></div>
-    <div className="flex flex-wrap gap-2"><Button variant={tab==="signals"?"default":"outline"} onClick={()=>{setTab("signals");setSearch("");}}>Semáforos</Button><Button variant={tab==="areas"?"default":"outline"} onClick={()=>{setTab("areas");setSearch("");}}>Subáreas</Button><div className="flex-1"/><Button disabled={!ready||!areasReady} onClick={()=>tab==="signals"?setDraft(blank()):setAreaName("")}>{tab==="signals"?"+ Novo semáforo":"+ Nova subárea"}</Button></div>
+    <div className="flex flex-wrap gap-2"><Button variant={tab==="signals"?"default":"outline"} onClick={()=>{setTab("signals");setSearch("");}}>Semáforos</Button><Button variant={tab==="areas"?"default":"outline"} onClick={()=>{setTab("areas");setSearch("");}}>Subáreas</Button><div className="flex-1"/><Button disabled={!ready||!areasReady} onClick={()=>tab==="signals"?openDraft(blank()):setAreaName("")}>{tab==="signals"?"+ Novo semáforo":"+ Nova subárea"}</Button></div>
     {error&&<p role="alert" className="text-red-700">{error}</p>}
     {!areasReady&&<p className="text-sm">Subáreas ainda não disponíveis. Confira a conexão e as permissões.</p>}
     <div className="rounded-xl border bg-card p-4 space-y-3">
@@ -96,8 +134,8 @@ export function Acervo() {
       <div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead><tr>{["Semáforo","Endereço","Bairro","Subárea","Controlador","Ações"].map(h=><th key={h} className="p-2 border-b">{h}</th>)}</tr></thead><tbody>{visible.map(s=><tr key={s.key} className="border-b"><td className="p-2 font-semibold">{s.id}</td><td className="p-2">{s.endereco}</td><td className="p-2">{s.bairro}</td><td className="p-2">{s.subarea}</td><td className="p-2">{s.tipo_controlador}</td><td className="p-2"><Button size="sm" variant="outline" onClick={()=>setDetail(s)}>Detalhes</Button></td></tr>)}</tbody></table></div><p className="text-sm">{ready?visible.length+" registro(s)":"Carregando..."}</p>
     </>:<div className="space-y-2">{areas.filter(a=>a.nome.toLowerCase().includes(search.toLowerCase())).map(a=><div key={a.key} className="flex items-center justify-between gap-3 border rounded-lg p-3"><div><strong>{a.nome}</strong><p className="text-sm text-muted-foreground">{signals.filter(s=>s.subarea===a.nome).length} semáforo(s)</p></div><Button variant="outline" onClick={()=>{setArea(a.nome);setController("");setSearch("");setTab("signals");}}>Ver semáforos</Button></div>)}</div>}
     </div>
-    <Dialog open={!!detail&&!draft} onOpenChange={v=>{if(!v)setDetail(null);}}><DialogContent><DialogTitle>Semáforo {detail?.id}</DialogTitle><DialogDescription>Detalhes do cruzamento</DialogDescription>{detail&&<div className="space-y-2 text-sm"><p><b>Endereço:</b> {detail.endereco}</p><p><b>Bairro:</b> {detail.bairro}</p><p><b>Subárea:</b> {detail.subarea}</p><p><b>Controlador:</b> {detail.tipo_controlador}</p><p><b>Coordenadas:</b> {detail.latitude}, {detail.longitude}</p><p><b>Grupos:</b> {detail.grupos.map(g=>g.id+" – "+g.nome).join("; ")||"Não cadastrados"}</p>{detail.latitude&&detail.longitude&&Number.isFinite(Number(detail.latitude))&&Number.isFinite(Number(detail.longitude))&&<a className="underline block" target="_blank" rel="noreferrer" href={"https://www.openstreetmap.org/?mlat="+encodeURIComponent(detail.latitude)+"&mlon="+encodeURIComponent(detail.longitude)+"#map=18/"+encodeURIComponent(detail.latitude)+"/"+encodeURIComponent(detail.longitude)}>Ver localização no mapa</a>}<Button disabled={!areasReady} onClick={()=>setDraft({...detail})}>Editar cadastro</Button></div>}</DialogContent></Dialog>
-    <Dialog open={!!draft} onOpenChange={v=>{if(!v&&!busy)setDraft(null);}}><DialogContent className="max-h-[90vh] overflow-y-auto"><DialogTitle>{draft?.key?"Editar semáforo":"Novo semáforo"}</DialogTitle><DialogDescription>Campos compatíveis com o aplicativo Flutter.</DialogDescription>{draft&&<form onSubmit={save} className="space-y-3">{([["id","Número"],["endereco","Endereço"],["bairro","Bairro"],["tipo_controlador","Controlador"],["latitude","Latitude (com sinal)"],["longitude","Longitude (com sinal)"]] as const).map(([k,label])=><label key={k} className="block text-sm">{label}<input className={field} value={draft[k]} disabled={busy||(k==="id"&&!!draft.key)} onChange={e=>change(k,e.target.value)} required={["id","endereco","tipo_controlador"].includes(k)} list={k==="tipo_controlador"?"controladores":undefined}/></label>)}<datalist id="controladores">{controllers.map(c=><option key={c} value={c}/>)}</datalist><label className="block text-sm">Subárea<select className={field} value={draft.subarea} disabled={busy} onChange={e=>change("subarea",e.target.value)}>{names.map(n=><option key={n}>{n}</option>)}</select></label><h3 className="font-semibold">Grupos semafóricos</h3>{draft.key?<p className="text-sm">Grupos existentes preservados. A edição será liberada com a migração da Programação.</p>:<>{draft.grupos.map((g,i)=><label key={g.id} className="block text-sm">{g.id}<input required className={field} disabled={busy} value={g.nome} onChange={e=>change("grupos",draft.grupos.map((x,j)=>j===i?{...x,nome:e.target.value}:x))}/></label>)}<div className="flex gap-2"><Button type="button" variant="outline" disabled={busy} onClick={()=>change("grupos",[...draft.grupos,{id:"G"+(draft.grupos.length+1),nome:""}])}>+ Grupo</Button><Button type="button" variant="outline" disabled={busy||draft.grupos.length<=1} onClick={()=>change("grupos",draft.grupos.slice(0,-1))}>Remover último</Button></div></>}<Button type="submit" disabled={busy}>{busy?"Salvando...":"Salvar"}</Button></form>}</DialogContent></Dialog>
+    <Dialog open={!!detail&&!draft} onOpenChange={v=>{if(!v)setDetail(null);}}><DialogContent><DialogTitle>Semáforo {detail?.id}</DialogTitle><DialogDescription>Detalhes do cruzamento</DialogDescription>{detail&&<div className="space-y-2 text-sm"><p><b>Endereço:</b> {detail.endereco}</p><p><b>Bairro:</b> {detail.bairro}</p><p><b>Subárea:</b> {detail.subarea}</p><p><b>Controlador:</b> {detail.tipo_controlador}</p><p><b>Coordenadas:</b> {detail.latitude}, {detail.longitude}</p><p><b>Grupos:</b> {detail.grupos.map(g=>g.id+" – "+g.nome).join("; ")||"Não cadastrados"}</p>{detail.latitude&&detail.longitude&&Number.isFinite(Number(detail.latitude))&&Number.isFinite(Number(detail.longitude))&&<a className="underline block" target="_blank" rel="noreferrer" href={"https://www.openstreetmap.org/?mlat="+encodeURIComponent(detail.latitude)+"&mlon="+encodeURIComponent(detail.longitude)+"#map=18/"+encodeURIComponent(detail.latitude)+"/"+encodeURIComponent(detail.longitude)}>Ver localização no mapa</a>}<Button disabled={!areasReady} onClick={()=>openDraft(detail)}>Editar cadastro</Button></div>}</DialogContent></Dialog>
+    <Dialog open={!!draft} onOpenChange={v=>{if(!v&&!busy)setDraft(null);}}><DialogContent className="max-h-[90vh] overflow-y-auto"><DialogTitle>{draft?.key?"Editar semáforo":"Novo semáforo"}</DialogTitle><DialogDescription>Campos compatíveis com o aplicativo Flutter.</DialogDescription>{draft&&<form onSubmit={save} className="space-y-3">{([["id","Número"],["endereco","Endereço"],["bairro","Bairro"],["tipo_controlador","Controlador"],["latitude","Latitude (com sinal)"],["longitude","Longitude (com sinal)"]] as const).map(([k,label])=><label key={k} className="block text-sm">{label}<input className={field} value={draft[k]} disabled={busy||(k==="id"&&!!draft.key)} onChange={e=>change(k,e.target.value)} required={["id","endereco","tipo_controlador"].includes(k)} list={k==="tipo_controlador"?"controladores":undefined}/></label>)}<datalist id="controladores">{controllers.map(c=><option key={c} value={c}/>)}</datalist><label className="block text-sm">Subárea<select className={field} value={draft.subarea} disabled={busy} onChange={e=>change("subarea",e.target.value)}>{names.map(n=><option key={n}>{n}</option>)}</select></label><div className="border-t pt-4 space-y-3"><div className="flex items-center justify-between"><h3 className="font-semibold">Grupos semafóricos</h3><span className="text-xs text-muted-foreground">{draft.grupos.length} grupo(s)</span></div><div className="flex flex-wrap gap-2 items-end"><label className="flex-1 text-sm">Quantidade de grupos<input type="number" min={Math.max(1,originalGroups.length)} max={Math.max(100,originalGroups.length)} step={1} className={field} value={groupCount} disabled={busy} onChange={e=>setGroupCount(e.target.value)}/></label><Button type="button" variant="outline" disabled={busy} onClick={()=>resizeGroups(Number(groupCount))}>Definir quantidade</Button></div>{draft.grupos.map((g,i)=><label key={g.id} className="block text-sm font-medium">{g.id} — Nome da rua ou movimento<input required className={field} disabled={busy} placeholder="Ex.: AV. PRINCIPAL" value={g.nome??""} onChange={e=>change("grupos",draft.grupos.map((x,j)=>j===i?{...x,nome:e.target.value}:x))}/></label>)}<div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={busy||draft.grupos.length>=Math.max(100,originalGroups.length)} onClick={()=>resizeGroups(draft.grupos.length+1)}>+ Adicionar grupo</Button><Button type="button" variant="outline" disabled={busy||draft.grupos.length<=Math.max(1,originalGroups.length)} onClick={()=>resizeGroups(draft.grupos.length-1)}>Remover último novo grupo</Button></div>{draft.key&&<p className="text-xs text-muted-foreground">Os identificadores existentes são preservados. Novos grupos são incluídos nos planos normais com tempos zerados; configure e revise a programação antes de usar em operação.</p>}</div><Button type="submit" disabled={busy}>{busy?"Salvando...":"Salvar"}</Button></form>}</DialogContent></Dialog>
     <Dialog open={areaName!==null} onOpenChange={v=>{if(!v&&!busy)setAreaName(null);}}><DialogContent><DialogTitle>Nova subárea</DialogTitle><DialogDescription>Cadastre o nome da subárea.</DialogDescription><form className="space-y-3" onSubmit={createArea}><label className="block">Nome<input className={field} required disabled={busy} value={areaName??""} onChange={e=>setAreaName(e.target.value)}/></label><Button disabled={busy} type="submit">Salvar</Button></form></DialogContent></Dialog>
   </section>;
 }
