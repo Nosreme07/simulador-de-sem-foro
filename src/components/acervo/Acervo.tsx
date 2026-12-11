@@ -21,7 +21,7 @@ function coordinate(v:string, max:number) {
   return String(n);
 }
 const field="w-full rounded-md border bg-background px-3 py-2";
-export function Acervo() {
+export function Acervo({canDelete=false}:{canDelete?:boolean}) {
   const [signals,setSignals]=useState<Signal[]>([]);
   const [areas,setAreas]=useState<Area[]>([]);
   const [ready,setReady]=useState(false);
@@ -35,6 +35,8 @@ export function Acervo() {
   const [draft,setDraft]=useState<Signal|null>(null);
   const [areaName,setAreaName]=useState<string|null>(null);
   const [busy,setBusy]=useState(false);
+  const [deleteTarget,setDeleteTarget]=useState<Signal|null>(null);
+  const [deleteText,setDeleteText]=useState("");
   const [groupCount,setGroupCount]=useState("2");
   const [originalGroups,setOriginalGroups]=useState<Group[]>([]);
   useEffect(()=>{
@@ -111,6 +113,31 @@ export function Acervo() {
       toast.success("Semáforo salvo.");setDraft(null);setDetail(null);
     }catch(e){toast.error(e instanceof Error?e.message:"Não foi possível salvar.");}finally{setBusy(false);}
   }
+  async function deleteSignal(){
+    if(!deleteTarget||busy||!canDelete||deleteText.trim()!==deleteTarget.id)return;
+    const target=deleteTarget;
+    setBusy(true);
+    try{
+      const {db,auth}=firebaseClient();
+      const user=auth.currentUser;
+      if(!user)throw new Error("Sessão encerrada.");
+      const ref=doc(db,"semaforos",target.key), prog=doc(db,"programacao",target.key);
+      await runTransaction(db,async tx=>{
+        const profile=await tx.get(doc(db,"usuarios",user.uid));
+        const current=await tx.get(ref);
+        const programming=await tx.get(prog);
+        const u=profile.data();
+        if(!u||String(u.status??"ATIVO").toUpperCase()!=="ATIVO"||!["admin","administrador","desenvolvedor"].includes(String(u.perfil).toLowerCase()))throw new Error("Somente administradores autorizados podem excluir semáforos.");
+        if(!current.exists())throw new Error("Semáforo não encontrado.");
+        if(String(current.data().id??target.key)!==target.id||String(current.data().endereco??"")!==target.endereco)throw new Error("O cadastro mudou. Reabra os detalhes antes de excluir.");
+        tx.delete(ref);
+        if(programming.exists())tx.delete(prog);
+      });
+      setDeleteTarget(null);setDeleteText("");setDetail(null);
+      toast.success("Semáforo e programação correspondente excluídos.");
+    }catch(e){toast.error(e instanceof Error?e.message:"Não foi possível excluir o semáforo.");}
+    finally{setBusy(false);}
+  }
   async function createArea(e:FormEvent){
     e.preventDefault();if(busy||areaName===null)return;
     const nome=normalize(areaName);
@@ -134,7 +161,8 @@ export function Acervo() {
       <div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead><tr>{["Semáforo","Endereço","Bairro","Subárea","Controlador","Ações"].map(h=><th key={h} className="p-2 border-b">{h}</th>)}</tr></thead><tbody>{visible.map(s=><tr key={s.key} className="border-b"><td className="p-2 font-semibold">{s.id}</td><td className="p-2">{s.endereco}</td><td className="p-2">{s.bairro}</td><td className="p-2">{s.subarea}</td><td className="p-2">{s.tipo_controlador}</td><td className="p-2"><Button size="sm" variant="outline" onClick={()=>setDetail(s)}>Detalhes</Button></td></tr>)}</tbody></table></div><p className="text-sm">{ready?visible.length+" registro(s)":"Carregando..."}</p>
     </>:<div className="space-y-2">{areas.filter(a=>a.nome.toLowerCase().includes(search.toLowerCase())).map(a=><div key={a.key} className="flex items-center justify-between gap-3 border rounded-lg p-3"><div><strong>{a.nome}</strong><p className="text-sm text-muted-foreground">{signals.filter(s=>s.subarea===a.nome).length} semáforo(s)</p></div><Button variant="outline" onClick={()=>{setArea(a.nome);setController("");setSearch("");setTab("signals");}}>Ver semáforos</Button></div>)}</div>}
     </div>
-    <Dialog open={!!detail&&!draft} onOpenChange={v=>{if(!v)setDetail(null);}}><DialogContent><DialogTitle>Semáforo {detail?.id}</DialogTitle><DialogDescription>Detalhes do cruzamento</DialogDescription>{detail&&<div className="space-y-2 text-sm"><p><b>Endereço:</b> {detail.endereco}</p><p><b>Bairro:</b> {detail.bairro}</p><p><b>Subárea:</b> {detail.subarea}</p><p><b>Controlador:</b> {detail.tipo_controlador}</p><p><b>Coordenadas:</b> {detail.latitude}, {detail.longitude}</p><p><b>Grupos:</b> {detail.grupos.map(g=>g.id+" – "+g.nome).join("; ")||"Não cadastrados"}</p>{detail.latitude&&detail.longitude&&Number.isFinite(Number(detail.latitude))&&Number.isFinite(Number(detail.longitude))&&<a className="underline block" target="_blank" rel="noreferrer" href={"https://www.openstreetmap.org/?mlat="+encodeURIComponent(detail.latitude)+"&mlon="+encodeURIComponent(detail.longitude)+"#map=18/"+encodeURIComponent(detail.latitude)+"/"+encodeURIComponent(detail.longitude)}>Ver localização no mapa</a>}<Button disabled={!areasReady} onClick={()=>openDraft(detail)}>Editar cadastro</Button></div>}</DialogContent></Dialog>
+    <Dialog open={!!detail&&!draft&&!deleteTarget} onOpenChange={v=>{if(!v&&!busy)setDetail(null);}}><DialogContent className="max-h-[90vh] overflow-y-auto"><DialogTitle>Semáforo {detail?.id}</DialogTitle><DialogDescription>Detalhes do cruzamento</DialogDescription>{detail&&<div className="space-y-2 text-sm"><p><b>Endereço:</b> {detail.endereco}</p><p><b>Bairro:</b> {detail.bairro}</p><p><b>Subárea:</b> {detail.subarea}</p><p><b>Controlador:</b> {detail.tipo_controlador}</p><p><b>Coordenadas:</b> {detail.latitude}, {detail.longitude}</p><div className="space-y-1"><p className="font-bold">Grupos ({detail.grupos.length}):</p>{detail.grupos.length?<ul className="space-y-1 rounded-md border bg-background/50 p-2">{detail.grupos.map((g,i)=><li key={g.id+"-"+i} className="flex items-start gap-2"><span className="shrink-0 font-semibold text-primary">{g.id}</span><span>— {g.nome}</span></li>)}</ul>:<p className="text-muted-foreground">Não cadastrados</p>}</div>{detail.latitude&&detail.longitude&&Number.isFinite(Number(detail.latitude))&&Number.isFinite(Number(detail.longitude))&&<a className="underline block" target="_blank" rel="noreferrer" href={"https://www.openstreetmap.org/?mlat="+encodeURIComponent(detail.latitude)+"&mlon="+encodeURIComponent(detail.longitude)+"#map=18/"+encodeURIComponent(detail.latitude)+"/"+encodeURIComponent(detail.longitude)}>Ver localização no mapa</a>}<div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3"><Button disabled={!areasReady||busy} onClick={()=>openDraft(detail)}>Editar cadastro</Button>{canDelete&&<Button variant="destructive" disabled={busy} onClick={()=>{setDeleteText("");setDeleteTarget(detail);}}>Excluir semáforo</Button>}</div></div>}</DialogContent></Dialog>
+    <Dialog open={!!deleteTarget} onOpenChange={v=>{if(!v&&!busy){setDeleteTarget(null);setDeleteText("");}}}><DialogContent><DialogTitle className="text-red-700">Excluir semáforo {deleteTarget?.id}?</DialogTitle><DialogDescription>Esta ação é definitiva e afeta também o aplicativo Flutter, pois ambos usam o mesmo Firebase.</DialogDescription>{deleteTarget&&<div className="space-y-3"><p className="text-sm font-semibold">{deleteTarget.endereco}</p><p className="text-sm">Serão excluídos o cadastro, os grupos, as configurações visuais contidas no cadastro e a programação correspondente, incluindo planos e agendamentos. A subárea não será excluída.</p><label className="block text-sm">Digite o número <strong>{deleteTarget.id}</strong> para confirmar<input className={field} value={deleteText} disabled={busy} autoComplete="off" onChange={e=>setDeleteText(e.target.value)}/></label><div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={busy} onClick={()=>{setDeleteTarget(null);setDeleteText("");}}>Cancelar</Button><Button variant="destructive" disabled={busy||deleteText.trim()!==deleteTarget.id} onClick={deleteSignal}>{busy?"Excluindo...":"Excluir definitivamente"}</Button></div></div>}</DialogContent></Dialog>
     <Dialog open={!!draft} onOpenChange={v=>{if(!v&&!busy)setDraft(null);}}><DialogContent className="max-h-[90vh] overflow-y-auto"><DialogTitle>{draft?.key?"Editar semáforo":"Novo semáforo"}</DialogTitle><DialogDescription>Campos compatíveis com o aplicativo Flutter.</DialogDescription>{draft&&<form onSubmit={save} className="space-y-3">{([["id","Número"],["endereco","Endereço"],["bairro","Bairro"],["tipo_controlador","Controlador"],["latitude","Latitude (com sinal)"],["longitude","Longitude (com sinal)"]] as const).map(([k,label])=><label key={k} className="block text-sm">{label}<input className={field} value={draft[k]} disabled={busy||(k==="id"&&!!draft.key)} onChange={e=>change(k,e.target.value)} required={["id","endereco","tipo_controlador"].includes(k)} list={k==="tipo_controlador"?"controladores":undefined}/></label>)}<datalist id="controladores">{controllers.map(c=><option key={c} value={c}/>)}</datalist><label className="block text-sm">Subárea<select className={field} value={draft.subarea} disabled={busy} onChange={e=>change("subarea",e.target.value)}>{names.map(n=><option key={n}>{n}</option>)}</select></label><div className="border-t pt-4 space-y-3"><div className="flex items-center justify-between"><h3 className="font-semibold">Grupos semafóricos</h3><span className="text-xs text-muted-foreground">{draft.grupos.length} grupo(s)</span></div><div className="flex flex-wrap gap-2 items-end"><label className="flex-1 text-sm">Quantidade de grupos<input type="number" min={Math.max(1,originalGroups.length)} max={Math.max(100,originalGroups.length)} step={1} className={field} value={groupCount} disabled={busy} onChange={e=>setGroupCount(e.target.value)}/></label><Button type="button" variant="outline" disabled={busy} onClick={()=>resizeGroups(Number(groupCount))}>Definir quantidade</Button></div>{draft.grupos.map((g,i)=><label key={g.id} className="block text-sm font-medium">{g.id} — Nome da rua ou movimento<input required className={field} disabled={busy} placeholder="Ex.: AV. PRINCIPAL" value={g.nome??""} onChange={e=>change("grupos",draft.grupos.map((x,j)=>j===i?{...x,nome:e.target.value}:x))}/></label>)}<div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={busy||draft.grupos.length>=Math.max(100,originalGroups.length)} onClick={()=>resizeGroups(draft.grupos.length+1)}>+ Adicionar grupo</Button><Button type="button" variant="outline" disabled={busy||draft.grupos.length<=Math.max(1,originalGroups.length)} onClick={()=>resizeGroups(draft.grupos.length-1)}>Remover último novo grupo</Button></div>{draft.key&&<p className="text-xs text-muted-foreground">Os identificadores existentes são preservados. Novos grupos são incluídos nos planos normais com tempos zerados; configure e revise a programação antes de usar em operação.</p>}</div><Button type="submit" disabled={busy}>{busy?"Salvando...":"Salvar"}</Button></form>}</DialogContent></Dialog>
     <Dialog open={areaName!==null} onOpenChange={v=>{if(!v&&!busy)setAreaName(null);}}><DialogContent><DialogTitle>Nova subárea</DialogTitle><DialogDescription>Cadastre o nome da subárea.</DialogDescription><form className="space-y-3" onSubmit={createArea}><label className="block">Nome<input className={field} required disabled={busy} value={areaName??""} onChange={e=>setAreaName(e.target.value)}/></label><Button disabled={busy} type="submit">Salvar</Button></form></DialogContent></Dialog>
   </section>;
