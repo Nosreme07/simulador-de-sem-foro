@@ -26,7 +26,7 @@ export async function exportarFicha(sem:MapSignal,data:Dados,groups:Grupo[]){
  y+=4;
  if(mapa&&mapaPlano){const imageHeight=width*500/780;ensure(imageHeight+13);title("DISPOSIÇÃO DOS GRUPOS");pdf.addImage(mapa,"PNG",left,y,width,imageHeight);pdf.setDrawColor("#64748b");pdf.setLineWidth(.2);pdf.rect(left,y,width,imageHeight);y+=imageHeight+4;paragraph("Referência: PLANO "+mapaPlano.planId+" — tempo 0s — zoom 19.");}else{ensure(13);title("DISPOSIÇÃO DOS GRUPOS");paragraph("MAPA NÃO DISPONÍVEL.");}
  y+=3;ensure(12);title("OBSERVAÇÕES DO PROJETO");paragraph(data.observacoes||"SEM OBSERVAÇÕES.");
- y+=4;ensure(25);title("AGENDAMENTO SEMANAL");
+ page();title("AGENDAMENTO SEMANAL");
  const days=[["seg","SEG"],["ter","TER"],["qua","QUA"],["qui","QUI"],["sex","SEX"],["sab","SÁB"],["dom","DOM"]];
  const events=days.map(([k])=>[...(data.agendamento?.[k??""]??[])].sort((a,b)=>a.hora.localeCompare(b.hora)));
  const col=width/7,max=Math.max(0,...events.map(e=>e.length));
