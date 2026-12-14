@@ -13,7 +13,7 @@ export function MapaRede({items,time,onEdit}:{items:NetworkSignal[];time:number;
  const [tileStatus,setTileStatus]=useState<TileStatus>("loading");
  const [full,setFull]=useState(false);
  function toggleFull(){setFull(v=>!v);}
- useEffect(()=>{if(!full)return;const key=(e:KeyboardEvent)=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation();setFull(false);}};window.addEventListener("keydown",key,true);return()=>window.removeEventListener("keydown",key,true);},[full]);
+ useEffect(()=>{if(!full)return;const key=(e:KeyboardEvent)=>{if(e.key==="Escape"&&!document.querySelector('[role="dialog"][data-state="open"]')){e.preventDefault();e.stopPropagation();setFull(false);}};window.addEventListener("keydown",key,true);return()=>window.removeEventListener("keydown",key,true);},[full]);
 
  const refs=useRef<Record<string,Marker>>({});
  const live=useRef({items,time});live.current={items,time};
@@ -23,12 +23,15 @@ export function MapaRede({items,time,onEdit}:{items:NetworkSignal[];time:number;
  useEffect(()=>{let active=true;import("leaflet").then(L=>{if(!active||!host.current)return;const m=L.map(host.current,{fadeAnimation:false,zoomAnimation:false}).setView([-8.05428,-34.8813],13);map.current=m;layer.current=L.layerGroup().addTo(m);tiles.current=attachBaseMap(L,m,setTileStatus);setLib(L);}).catch(()=>{if(active)setError("NÃO FOI POSSÍVEL CARREGAR O MAPA.");});return()=>{active=false;tiles.current?.dispose();tiles.current=null;map.current?.remove();map.current=null;layer.current=null;};},[]);
  const boundsKey=canonical(points.map(p=>[p.lat,p.lng]));
  useEffect(()=>{if(!lib||!map.current||!points.length)return;if(points.length===1&&points[0])map.current.setView([points[0].lat,points[0].lng],18);else map.current.fitBounds(lib.latLngBounds(points.map(p=>[p.lat,p.lng] as [number,number])),{padding:[40,40],maxZoom:18});},[lib,boundsKey]);
- useEffect(()=>{const el=host.current,m=map.current;if(!el||!m||!lib)return;
- 
+ useEffect(()=>{
+ const el=host.current,m=map.current;if(!el||!m||!lib)return;
+ let frame=0,settled=0;
  const resize=()=>{if(el.clientWidth&&el.clientHeight)m.invalidateSize({pan:true,animate:false});};
- const observer=new ResizeObserver(resize);observer.observe(el);
- const frame=requestAnimationFrame(resize);
- const settled=window.setTimeout(resize,250);
+ const schedule=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(resize);};
+ const observer=new ResizeObserver(schedule);observer.observe(el);schedule();
+ // Reset the projected tile grid after the fullscreen layout has settled.
+ // Keep the current geographic center and zoom; do not reset to the initial city view.
+ settled=window.setTimeout(()=>{if(!el.clientWidth||!el.clientHeight)return;resize();const center=m.getCenter(),zoom=m.getZoom();m.stop();m.setView(center,zoom,{reset:true,animate:false});},180);
  return()=>{observer.disconnect();cancelAnimationFrame(frame);window.clearTimeout(settled);};
  },[lib,full]);
  useEffect(()=>{
@@ -43,5 +46,5 @@ export function MapaRede({items,time,onEdit}:{items:NetworkSignal[];time:number;
  draw();m.on("zoomend",draw);return()=>{m.off("zoomend",draw);};
  },[lib,geometry,scale]);
  useEffect(()=>{for(const item of items){const pos=initialVisual(item.signal,item.plan,item.groups);for(const g of item.groups){const id=String(g.id??""),v=pos[id]??{},el=refs.current[item.signal.key+"/"+id]?.getElement();if(!el)continue;const color=movementColor(g,item.plan,time,item.offset);el.innerHTML=markerHtml((v["tipo"] as Movement)??infer(g),color,id,num(v["r"],0),false);}}},[lib,geometry,scale,items,time]);
- return <div data-map-expanded={full?"true":undefined} className={full?"fixed inset-0 z-[60] bg-background p-4 overflow-auto space-y-2":"space-y-2"}><div className="flex flex-wrap gap-2 items-center"><Button size="sm" variant="outline" onClick={toggleFull}>{full?"Sair da tela cheia":"Tela cheia"}</Button><label className="text-xs flex gap-2 items-center">ESCALA<input type="range" min=".2" max="3" step=".1" value={scale} onChange={e=>setScale(Number(e.target.value))}/></label><span className="text-xs">{points.length}/{items.length} SEMÁFOROS NO MAPA</span></div>{error&&<p role="alert">{error}</p>}<div className="flex items-center gap-2 text-xs"><span role="status">{tileStatus==="loading"?"CARREGANDO RUAS DO MAPA...":tileStatus==="error"?"FALHA NO CARREGAMENTO DAS RUAS. VERIFIQUE A CONEXÃO.":"MAPA CARREGADO"}</span><Button size="sm" variant="outline" onClick={()=>{map.current?.invalidateSize({pan:true});tiles.current?.reload();}}>Recarregar mapa</Button></div><div ref={host} className={"relative z-0 w-full rounded border "+(full?"h-[calc(100dvh-6rem)]":"h-[560px]")}/></div>;
+ return <div data-map-expanded={full?"true":undefined} className={full?"fixed inset-0 z-40 bg-background p-4 overflow-auto space-y-2":"space-y-2"}><div className="flex flex-wrap gap-2 items-center"><Button size="sm" variant="outline" onClick={toggleFull}>{full?"Sair da tela cheia":"Tela cheia"}</Button><label className="text-xs flex gap-2 items-center">ESCALA<input type="range" min=".2" max="3" step=".1" value={scale} onChange={e=>setScale(Number(e.target.value))}/></label><span className="text-xs">{points.length}/{items.length} SEMÁFOROS NO MAPA</span></div>{error&&<p role="alert">{error}</p>}<div className="flex items-center gap-2 text-xs"><span role="status">{tileStatus==="loading"?"CARREGANDO RUAS DO MAPA...":tileStatus==="error"?"FALHA NO CARREGAMENTO DAS RUAS. VERIFIQUE A CONEXÃO.":"MAPA CARREGADO"}</span><Button size="sm" variant="outline" onClick={()=>{map.current?.invalidateSize({pan:true});tiles.current?.reload();}}>Recarregar mapa</Button></div><div ref={host} className={"relative isolate overflow-hidden z-0 w-full rounded border "+(full?"h-[calc(100dvh-6rem)]":"h-[560px]")}/></div>;
 }

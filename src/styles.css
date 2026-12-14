@@ -228,3 +228,9 @@
 .leaflet-streetRaster-pane { z-index: 200; }
 .leaflet-container canvas.leaflet-tile { position: absolute; max-width: none !important; max-height: none !important; }
 .leaflet-container canvas.leaflet-tile[data-raster-ready="true"] { visibility: visible !important; opacity: 1 !important; }
+
+/* Keep every raster tile and marker clipped to its own map viewport. */
+.leaflet-container { overflow: hidden !important; isolation: isolate; }
+.leaflet-container .leaflet-pane { position: absolute; top: 0; left: 0; }
+.leaflet-container .leaflet-tile { position: absolute; top: 0; left: 0; }
+.leaflet-container canvas.leaflet-tile { width: 256px; height: 256px; }
