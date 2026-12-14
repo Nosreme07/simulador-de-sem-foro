@@ -11,13 +11,13 @@ export type Signal = { key: string; id: string; endereco: string; bairro: string
 type Area = { key: string; nome: string };
 const none = "SEM SUBÁREA";
 const blank = (): Signal => ({key:"",id:"",endereco:"",bairro:"",subarea:none,tipo_controlador:"",latitude:"",longitude:"",grupos:[{id:"G1",nome:""},{id:"G2",nome:""}]});
-const normalize = (v: string) => v.trim().toUpperCase();
+const normalize = (v: string) => v["trim"]().toUpperCase();
 function readSignal(key: string, v: DocumentData): Signal {
-  return {key,id:String(v.id ?? key),endereco:String(v.endereco ?? ""),bairro:String(v.bairro ?? ""),subarea:String(v.subarea ?? none),tipo_controlador:String(v.tipo_controlador ?? ""),latitude:String(v.latitude ?? ""),longitude:String(v.longitude ?? ""),grupos:Array.isArray(v.grupos)?v.grupos:[]};
+  return {key,id:String(v["id"] ?? key),endereco:String(v["endereco"] ?? ""),bairro:String(v["bairro"] ?? ""),subarea:String(v["subarea"] ?? none),tipo_controlador:String(v["tipo_controlador"] ?? ""),latitude:String(v["latitude"] ?? ""),longitude:String(v["longitude"] ?? ""),grupos:Array.isArray(v["grupos"])?v["grupos"]:[]};
 }
 function coordinate(v:string, max:number) {
-  if(!v.trim()) return "";
-  const n=Number(v.replace(",","."));
+  if(!v["trim"]()) return "";
+  const n=Number(v["replace"](",","."));
   if(!Number.isFinite(n)||Math.abs(n)>max) throw new Error("Coordenada inválida.");
   return String(n);
 }
@@ -44,7 +44,7 @@ export function Acervo({canDelete=false}:{canDelete?:boolean}) {
   useEffect(()=>{
     const db=firebaseClient().db;
     const a=onSnapshot(collection(db,"semaforos"),snap=>{setSignals(snap.docs.map(d=>readSignal(d.id,d.data())).sort((a,b)=>a.id.localeCompare(b.id,"pt-BR",{numeric:true})));setReady(true);setError("");},()=>{setError("Não foi possível consultar os semáforos.");setReady(false);setSignals([]);});
-    const b=onSnapshot(collection(db,"subareas"),snap=>{setAreas(snap.docs.map(d=>({key:d.id,nome:String(d.data().nome??"")})).sort((a,b)=>a.nome.localeCompare(b.nome)));setAreasReady(true);},()=>{setAreasReady(false);setAreas([]);});
+    const b=onSnapshot(collection(db,"subareas"),snap=>{setAreas(snap.docs.map(d=>({key:d.id,nome:String(d.data()["nome"]??"")})).sort((a,b)=>a.nome.localeCompare(b.nome)));setAreasReady(true);},()=>{setAreasReady(false);setAreas([]);});
     return ()=>{a();b();};
   },[]);
   const names=Array.from(new Set([none,...areas.map(a=>a.nome),...signals.map(s=>s.subarea),...(draft?[draft.subarea]:[])])).sort();
@@ -85,20 +85,20 @@ export function Acervo({canDelete=false}:{canDelete?:boolean}) {
         const current=await tx.get(ref); const programming=await tx.get(prog);
         if(d.key){
           if(!current.exists())throw new Error("Registro não encontrado.");
-          const currentGroups=current.data().grupos??[];
+          const currentGroups=current.data()["grupos"]??[];
           if(JSON.stringify(currentGroups)!==JSON.stringify(originalGroups))throw new Error("Os grupos foram alterados por outro usuário. Reabra o cadastro.");
           const changed=JSON.stringify(grupos)!==JSON.stringify(currentGroups);
           tx.update(ref,{...data,grupos});
           if(programming.exists()){
             const saved=programming.data();
-            const plans=Array.isArray(saved.planos)?saved.planos:[];
+            const plans=Array.isArray(saved["planos"])?saved["planos"]:[];
             const names=new Map(grupos.map(g=>[g.id,g.nome]));
             const updatedPlans=plans.map(plan=>{
               if(plan.type==="special"||["PISCANTE","APAGADO"].includes(String(plan.planId).toUpperCase()))return plan;
               const rows=Array.isArray(plan.groups)?plan.groups:[];
-              const next=rows.map((g:Record<string,unknown>)=>names.has(String(g.id))?{...g,name:names.get(String(g.id)),phase:names.get(String(g.id))}:g);
+              const next=rows.map((g:Record<string,unknown>)=>names.has(String(g["id"]))?{...g,name:names.get(String(g["id"])),phase:names.get(String(g["id"]))}:g);
               // New groups remain inactive until their times are explicitly configured.
-              for(const g of grupos)if(!next.some((r:Record<string,unknown>)=>String(r.id)===g.id))next.push({id:g.id,name:g.nome,phase:g.nome,stage:1,start:0,verde:0,vmPiscante:0,yellow:0,allRed:0});
+              for(const g of grupos)if(!next["some"]((r:Record<string,unknown>)=>String(r["id"])===g.id))next.push({id:g.id,name:g.nome,phase:g.nome,stage:1,start:0,verde:0,vmPiscante:0,yellow:0,allRed:0});
               return {...plan,groups:next};
             });
             tx.update(prog,changed?{subarea:d.subarea,grupos,planos:updatedPlans,ultima_atualizacao:serverTimestamp(),motivo_edicao:"ATUALIZAÇÃO DE GRUPOS NO ACERVO",usuario_edicao:firebaseClient().auth.currentUser?.email??"USUÁRIO AUTENTICADO",usuario_edicao_uid:firebaseClient().auth.currentUser?.uid??""}:{subarea:d.subarea});
@@ -129,9 +129,9 @@ export function Acervo({canDelete=false}:{canDelete?:boolean}) {
         const current=await tx.get(ref);
         const programming=await tx.get(prog);
         const u=profile.data();
-        if(!u||String(u.status??"ATIVO").toUpperCase()!=="ATIVO"||!["admin","administrador","desenvolvedor","operador"].includes(String(u.perfil).trim().toLowerCase()))throw new Error("Perfil sem autorização para excluir semáforos.");
+        if(!u||String(u["status"]??"ATIVO").toUpperCase()!=="ATIVO"||!["admin","administrador","desenvolvedor","operador"].includes(String(u["perfil"]).trim().toLowerCase()))throw new Error("Perfil sem autorização para excluir semáforos.");
         if(!current.exists())throw new Error("Semáforo não encontrado.");
-        if(String(current.data().id??target.key)!==target.id||String(current.data().endereco??"")!==target.endereco)throw new Error("O cadastro mudou. Reabra os detalhes antes de excluir.");
+        if(String(current.data()["id"]??target.key)!==target.id||String(current.data()["endereco"]??"")!==target.endereco)throw new Error("O cadastro mudou. Reabra os detalhes antes de excluir.");
         tx.delete(ref);
         if(programming.exists())tx.delete(prog);
       });

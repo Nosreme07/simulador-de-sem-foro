@@ -6,7 +6,7 @@ export function canonical(v:unknown):string {
   if(v===null||typeof v!=="object")return JSON.stringify(v)??"undefined";
   if(Array.isArray(v))return "["+v.map(canonical).join(",")+"]";
   const o=v as Record<string,unknown>;
-  if(typeof o.toJSON==="function")return canonical((o.toJSON as ()=>unknown).call(v));
+  if(typeof o["toJSON"]==="function")return canonical((o["toJSON"] as ()=>unknown).call(v));
   return "{"+Object.keys(o).sort().map(k=>JSON.stringify(k)+":"+canonical(o[k])).join(",")+"}";
 }
 export function validateProgramming(plans:Plano[],agenda:Record<string,Evento[]>):string[]{

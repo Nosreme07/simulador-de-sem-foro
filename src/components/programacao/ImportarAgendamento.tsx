@@ -24,7 +24,7 @@ export function ImportarAgendamento({destination,plans,onClose,onImport}:{destin
     let live=true;
     getDocs(collection(firebaseClient().db,"semaforos")).then(snap=>{
       if(!live)return;
-      setSources(snap.docs.filter(d=>d.id!==destination).map(d=>{const v=d.data();return {key:d.id,id:String(v.id??d.id),endereco:String(v.endereco??""),subarea:String(v.subarea??"SEM SUBÁREA")};}).sort((a,b)=>a.id.localeCompare(b.id,"pt-BR",{numeric:true})));
+      setSources(snap.docs.filter(d=>d.id!==destination).map(d=>{const v=d.data();return {key:d.id,id:String(v["id"]??d.id),endereco:String(v["endereco"]??""),subarea:String(v["subarea"]??"SEM SUBÁREA")};}).sort((a,b)=>a.id.localeCompare(b.id,"pt-BR",{numeric:true})));
     }).catch(()=>{if(live)setListError("NÃO FOI POSSÍVEL CONSULTAR O ACERVO. VERIFIQUE AS PERMISSÕES.");}).finally(()=>{if(live)setLoading(false);});
     return ()=>{live=false;};
   },[destination]);
@@ -35,7 +35,7 @@ export function ImportarAgendamento({destination,plans,onClose,onImport}:{destin
     getDoc(doc(firebaseClient().db,"programacao",selected)).then(snap=>{
       if(!live)return;
       if(!snap.exists()){setError("O SEMÁFORO SELECIONADO NÃO POSSUI PROGRAMAÇÃO.");return;}
-      const v=snap.data();setPreview({raw:v.agendamento??{},plans:Array.isArray(v.planos)?v.planos:[]});
+      const v=snap.data();setPreview({raw:v["agendamento"]??{},plans:Array.isArray(v["planos"])?v["planos"]:[]});
     }).catch(()=>{if(live)setError("NÃO FOI POSSÍVEL CARREGAR O AGENDAMENTO. VERIFIQUE AS PERMISSÕES.");}).finally(()=>{if(live)setPreviewLoading(false);});
     return ()=>{live=false;};
   },[selected]);

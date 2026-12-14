@@ -10,7 +10,7 @@ import { Acervo } from "@/components/acervo/Acervo";
 import { Programacao } from "@/components/programacao/Programacao";
 import { Simulador } from "@/components/simulador/Simulador";
 
-export const Route = createFileRoute("/")({ component: Index, head: () => ({meta:[{title:"Simulador Semafórico"}]}) });
+export const Route = createFileRoute("/")({ component: Index, head: () => ({meta:[{title:"Simulador Semafórico"},{name:"description",content:"Gestão do acervo, programação e simulação de redes semafóricas."},{property:"og:title",content:"Simulador Semafórico"},{property:"og:description",content:"Gestão do acervo, programação e simulação de redes semafóricas."},{property:"og:type",content:"website"},{name:"twitter:card",content:"summary_large_image"}]}) });
 const modules = ["Painel", "Acervo", "Programação", "Simulador", "Usuários"] as const;
 type Module = typeof modules[number];
 function Index() {
@@ -27,8 +27,8 @@ function Index() {
     getDoc(doc(firebaseClient().db,"usuarios",uid)).then(snap => {
       if (!active) return;
       const data = snap.data();
-      if (data && String(data.status ?? "ATIVO").toUpperCase() === "ATIVO" && ["admin","administrador","desenvolvedor","operador"].includes(String(data.perfil).toLowerCase())) {
-        setProfile({uid, nome:String(data.nome ?? ""),perfil:String(data.perfil).toLowerCase()});
+      if (data && String(data["status"] ?? "ATIVO").toUpperCase() === "ATIVO" && ["admin","administrador","desenvolvedor","operador"].includes(String(data["perfil"]).toLowerCase())) {
+        setProfile({uid, nome:String(data["nome"] ?? ""),perfil:String(data["perfil"]).toLowerCase()});
       } else setProfile(null);
     }).catch(() => {if(active) setProfile(null);}).finally(() => {if(active) setChecked(uid);});
     return () => {active=false;};

@@ -9,7 +9,7 @@ import { AgendaSemanal, cycleLabel } from "./AgendaSemanal";
 import { ImportarAgendamento } from "./ImportarAgendamento";
 import { validateProgramming, canonical, eventPlan, planOptions } from "./validation";
 
-const days=[["seg","Segunda"],["ter","Terça"],["qua","Quarta"],["qui","Quinta"],["sex","Sexta"],["sab","Sábado"],["dom","Domingo"]];
+const days=[["seg","Segunda"],["ter","Terça"],["qua","Quarta"],["qui","Quinta"],["sex","Sexta"],["sab","Sábado"],["dom","Domingo"]] as const;
 const field="w-full rounded-md border bg-background px-3 py-2";
 const special=(id:string)=>id==="PISCANTE"||id==="APAGADO";
 const label=(p:Plano)=>(p.type==="special"?"MODO ":"PLANO ")+p.planId;
@@ -81,10 +81,10 @@ export function EditorProgramacao({semaforo,initial,grupos,onClose,diagram}:Prop
         const sem=await tx.get(doc(db,"semaforos",semaforo.key));
         const profile=await tx.get(doc(db,"usuarios",user.uid));
         const u=profile.data();
-        if(!u||String(u.status??"ATIVO").toUpperCase()!=="ATIVO"||!["admin","administrador","desenvolvedor","operador"].includes(String(u.perfil).toLowerCase()))throw new Error("Perfil sem autorização.");
-        if(!sem.exists()||canonical(sem.data().grupos??[])!==baseGroups)throw new Error("Os grupos do acervo mudaram. Cancele e reabra a edição.");
+        if(!u||String(u["status"]??"ATIVO").toUpperCase()!=="ATIVO"||!["admin","administrador","desenvolvedor","operador"].includes(String(u["perfil"]).toLowerCase()))throw new Error("Perfil sem autorização.");
+        if(!sem.exists()||canonical(sem.data()["grupos"]??[])!==baseGroups)throw new Error("Os grupos do acervo mudaram. Cancele e reabra a edição.");
         if(canonical(current.exists()?current.data():null)!==base)throw new Error("A programação foi alterada por outro usuário. Cancele e reabra para conferir os dados atuais.");
-        const payload={semaforo_id:semaforo.key,grupos,planos:ordenarPlanos(plans),agendamento:agenda,observacoes:notes,subarea:String(sem.data().subarea??semaforo.subarea),ultima_atualizacao:serverTimestamp(),motivo_edicao:reason.trim().toUpperCase(),usuario_edicao:String(u.nomeCompleto??u.nome??user.email??user.uid).toUpperCase(),usuario_edicao_uid:user.uid};
+        const payload={semaforo_id:semaforo.key,grupos,planos:ordenarPlanos(plans),agendamento:agenda,observacoes:notes,subarea:String(sem.data()["subarea"]??semaforo.subarea),ultima_atualizacao:serverTimestamp(),motivo_edicao:reason.trim().toUpperCase(),usuario_edicao:String(u["nomeCompleto"]??u["nome"]??user.email??user.uid).toUpperCase(),usuario_edicao_uid:user.uid};
         // Replace the schedule map, including removed entries, without replacing unrelated fields.
         if(current.exists())tx.update(ref,payload);else tx.set(ref,payload);
       });

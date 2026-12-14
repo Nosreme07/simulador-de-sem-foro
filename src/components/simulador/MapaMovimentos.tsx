@@ -33,8 +33,8 @@ export function markerHtml(type:Movement,color:string,id:string,rotation:number,
 export function initialVisual(signal:Signal,plan:Plano,groups:Grupo[]){
   const raw=Object.keys(signal.visual).length?signal.visual:signal.legacy["posicoesVisuais_"+plan.planId]??{};
   const next:VisualConfig=structuredClone(raw);
-  groups.forEach((g,i)=>{const id=String(g.id??"");if(!id)return;const old=next[id]??{};next[id]={...old,x:num(old.x,100+Math.cos(i*2*Math.PI/Math.max(1,groups.length))*42),y:num(old.y,100+Math.sin(i*2*Math.PI/Math.max(1,groups.length))*42),r:num(old.r,0),scale:num(old.scale,1),tipo:types.includes(old.tipo as Movement)?old.tipo:infer(g)};});
-  next.label_pos={...next.label_pos,x:num(next.label_pos?.x,100),y:num(next.label_pos?.y,110),r:num(next.label_pos?.r,0),scale:num(next.label_pos?.scale,1)};
+  groups.forEach((g,i)=>{const id=String(g.id??"");if(!id)return;const old=next[id]??{};next[id]={...old,x:num(old.x,100+Math.cos(i*2*Math.PI/Math.max(1,groups.length))*42),y:num(old.y,100+Math.sin(i*2*Math.PI/Math.max(1,groups.length))*42),r:num(old.r,0),scale:num(old.scale,1),tipo:types.includes(old.tipo as Movement)?old.tipo as Movement:infer(g)};});
+  next["label_pos"]={...next["label_pos"],x:num(next["label_pos"]?.x,100),y:num(next["label_pos"]?.y,110),r:num(next["label_pos"]?.r,0),scale:num(next["label_pos"]?.scale,1)};
   return next;
 }
 export function MapaMovimentos({signal,plan,groups,elapsed,offset,onSaved}:{signal:Signal;plan:Plano;groups:Grupo[];elapsed:number;offset:number;onSaved?:(positions:VisualConfig,center:{latitude:string;longitude:string})=>void}){
@@ -52,13 +52,14 @@ export function MapaMovimentos({signal,plan,groups,elapsed,offset,onSaved}:{sign
  useEffect(()=>{const changed=()=>{if(!document.fullscreenElement)setFull(false);};document.addEventListener("fullscreenchange",changed);return()=>document.removeEventListener("fullscreenchange",changed);},[]);
  async function toggleFull(){if(full){if(document.fullscreenElement===fullscreenHost.current)await document.exitFullscreen().catch(()=>{});setFull(false);}else{setFull(true);try{await fullscreenHost.current?.requestFullscreen();}catch{/* CSS fallback */}}}
   const markerRefs=useRef<Record<string,Marker>>({});
+  const draggingIds=useRef(new Set<string>());
   const live=useRef({plan,elapsed,offset});live.current={plan,elapsed,offset};
   const [center,setCenter]=useState(()=>({latitude:signal.latitude,longitude:signal.longitude}));
   const [aim,setAim]=useState(false);
   const [baseCenter,setBaseCenter]=useState(()=>({latitude:signal.latitude,longitude:signal.longitude}));
   const lat=Number(center.latitude.replace(",",".")),lng=Number(center.longitude.replace(",","."));
   const valid=!!center.latitude.trim()&&!!center.longitude.trim()&&Number.isFinite(lat)&&Number.isFinite(lng)&&Math.abs(lat)<=90&&Math.abs(lng)<=180&&!(lat===0&&lng===0);
-  const all=[...groups.filter(g=>!String(g.id).includes("_C")).map(g=>({...g,nome:positions[String(g.id)]?.realName??g.nome??g.name??g.phase})), ...Object.entries(positions).filter(([id,v])=>id!=="label_pos"&&v.isSimulatedDuplicate).map(([id,v])=>({id,nome:v.realName??id,start:v.start??0,verde:v.verde??0,vmPiscante:v.vmPiscante??0,yellow:v.yellow??0,allRed:0} as Grupo))];
+  const all=[...groups.filter(g=>!String(g.id).includes("_C")).map(g=>({...g,nome:positions[String(g.id)]?.realName??g.nome??g.name??g.phase??""})), ...Object.entries(positions).filter(([id,v])=>id!=="label_pos"&&v["isSimulatedDuplicate"]).map(([id,v])=>({id,nome:v["realName"]??id,start:v["start"]??0,verde:v["verde"]??0,vmPiscante:v["vmPiscante"]??0,yellow:v["yellow"]??0,allRed:0} as Grupo))];
   const selectedPos=positions[selected];
   function duplicate(){
     const g=all.find(g=>g.id===selected);if(!g||!selectedPos)return;
@@ -78,14 +79,14 @@ export function MapaMovimentos({signal,plan,groups,elapsed,offset,onSaved}:{sign
       L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(m);
       setLib(L);
     }).catch(()=>{if(alive)setError("NÃO FOI POSSÍVEL CARREGAR O MAPA.");});
-    return ()=>{alive=false;map.current?.remove();map.current=null;layer.current=null;markerRefs.current={};};
+    return ()=>{alive=false;map.current?.remove();map.current=null;layer.current=null;markerRefs.current={};draggingIds.current.clear();};
   },[valid]);
   useEffect(()=>{const el=host.current;if(!el||!lib)return;const resize=()=>map.current?.invalidateSize({pan:false});const observer=new ResizeObserver(resize);observer.observe(el);const frame=requestAnimationFrame(resize);return()=>{observer.disconnect();cancelAnimationFrame(frame);};},[lib,full,editing]);
   // Rebuild only when geometry or edit mode changes, not on each clock tick.
   const groupSignature=canonical(all);
   useEffect(()=>{
     if(!lib||!map.current||!layer.current)return;
-    const L=lib,m=map.current,group=layer.current;group.clearLayers();markerRefs.current={};
+    const L=lib,m=map.current,group=layer.current;group.clearLayers();markerRefs.current={};draggingIds.current.clear();
     const anchor=m.project([lat,lng],18);
     const toLatLng=(x:number,y:number)=>m.unproject(anchor.add(L.point(x-120,y-120)),18);
     const draw=()=>{
@@ -100,18 +101,19 @@ export function MapaMovimentos({signal,plan,groups,elapsed,offset,onSaved}:{sign
         if(existing){existing.setIcon(icon);continue;}
         const marker=L.marker(toLatLng(px,py),{icon,draggable:editing&&!aim,keyboard:true,title:id+" — "+(g.name??g.nome??"")}).addTo(group);
         marker.on("click",()=>{setSelected(id);setEditing(true);});
-        marker.on("dragend",()=>{const p=m.project(marker.getLatLng(),18).subtract(anchor);patch(id,{x:Math.round((p.x+120-size/2)*100)/100,y:Math.round((p.y+120-size/2)*100)/100});});
+        marker.on("dragstart",()=>{draggingIds.current.add(id);});
+        marker.on("dragend",()=>{draggingIds.current.delete(id);const p=m.project(marker.getLatLng(),18).subtract(anchor);patch(id,{x:Math.round((p.x+120-size/2)*100)/100,y:Math.round((p.y+120-size/2)*100)/100});});
         markerRefs.current[id]=marker;
       }
-      const pos=positions.label_pos??{};
+      const pos=positions["label_pos"]??{};
       const factor=zoomFactor(m.getZoom(),globalScale)*clamp(num(pos.scale,1),.2,5);
       const label=L.divIcon({className:"movement-label",html:labelHtml(signal.id,num(pos.r,0),editing&&selected==="label_pos"),iconSize:[40*factor,22*factor],iconAnchor:[0,0]});
-      const existingLabel=markerRefs.current.label_pos;
+      const existingLabel=markerRefs.current["label_pos"];
       if(existingLabel)existingLabel.setIcon(label);
-      else{const mk=L.marker(toLatLng(num(pos.x,100),num(pos.y,110)),{icon:label,draggable:editing&&!aim}).addTo(group);mk.on("click",()=>{setSelected("label_pos");setEditing(true);});mk.on("dragend",()=>{const p=m.project(mk.getLatLng(),18).subtract(anchor);patch("label_pos",{x:p.x+120,y:p.y+120});});markerRefs.current.label_pos=mk;}
+      else{const mk=L.marker(toLatLng(num(pos.x,100),num(pos.y,110)),{icon:label,draggable:editing&&!aim}).addTo(group);mk.on("click",()=>{setSelected("label_pos");setEditing(true);});mk.on("dragend",()=>{const p=m.project(mk.getLatLng(),18).subtract(anchor);patch("label_pos",{x:p.x+120,y:p.y+120});});markerRefs.current["label_pos"]=mk;}
     };
     draw();m.on("zoomend",draw);
-    return ()=>{m.off("zoomend",draw);};
+    return ()=>{m.off("zoomend",draw);draggingIds.current.clear();};
   // groupSignature keeps the geometry effect stable while the clock runs.
   },[lib,positions,editing,aim,selected,globalScale,lat,lng,groupSignature,signal.id]);
   useEffect(()=>{
@@ -119,7 +121,7 @@ export function MapaMovimentos({signal,plan,groups,elapsed,offset,onSaved}:{sign
     for(const g of all){
       const id=String(g.id??""),marker=markerRefs.current[id],pos=positions[id];if(!marker||!pos)continue;
       const color=movementColor(g,plan,elapsed,offset);
-      const el=marker.getElement();if(el&&!marker.dragging?.moving())el.innerHTML=markerHtml((pos.tipo as Movement)??infer(g),color,id,num(pos.r,0),editing&&selected===id);
+      const el=marker.getElement();if(el&&!draggingIds.current.has(id))el.innerHTML=markerHtml((pos.tipo as Movement)??infer(g),color,id,num(pos.r,0),editing&&selected===id);
     }
   },[lib,positions,plan,elapsed,offset,editing,selected,globalScale,groupSignature]);
   async function save(){
@@ -129,7 +131,7 @@ export function MapaMovimentos({signal,plan,groups,elapsed,offset,onSaved}:{sign
     setBusy(true);
     try{
       const db=firebaseClient().db,ref=doc(db,"semaforos",signal.key);
-      await runTransaction(db,async tx=>{const snap=await tx.get(ref);if(!snap.exists())throw Error("SEMÁFORO NÃO ENCONTRADO.");if(canonical(snap.data().posicoesVisuais??{})!==baseline)throw Error("POSIÇÕES ALTERADAS POR OUTRO USUÁRIO. REABRA O MAPA.");const v=snap.data();const current={latitude:String(v.latitude??v.lat??v.Latitude??""),longitude:String(v.longitude??v.lng??v.Longitude??"")};if(canonical(current)!==canonical(baseCenter))throw Error("COORDENADAS ALTERADAS POR OUTRO USUÁRIO. REABRA O MAPA.");tx.update(ref,{posicoesVisuais:positions,latitude:center.latitude,longitude:center.longitude});});
+      await runTransaction(db,async tx=>{const snap=await tx.get(ref);if(!snap.exists())throw Error("SEMÁFORO NÃO ENCONTRADO.");if(canonical(snap.data()["posicoesVisuais"]??{})!==baseline)throw Error("POSIÇÕES ALTERADAS POR OUTRO USUÁRIO. REABRA O MAPA.");const v=snap.data();const current={latitude:String(v["latitude"]??v["lat"]??v["Latitude"]??""),longitude:String(v["longitude"]??v["lng"]??v["Longitude"]??"")};if(canonical(current)!==canonical(baseCenter))throw Error("COORDENADAS ALTERADAS POR OUTRO USUÁRIO. REABRA O MAPA.");tx.update(ref,{posicoesVisuais:positions,latitude:center.latitude,longitude:center.longitude});});
       setBaseline(canonical(positions));setBaseCenter(center);onSaved?.(positions,center);setEditing(false);toast.success("POSIÇÕES VISUAIS SALVAS.");
     }catch(e){toast.error(e instanceof Error?e.message:"NÃO FOI POSSÍVEL SALVAR.");}finally{setBusy(false);}
   }

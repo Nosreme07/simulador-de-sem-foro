@@ -63,7 +63,7 @@ export function Programacao({onEditing}:{onEditing:(value:boolean)=>void}){
   const [planId,setPlanId]=useState("");
   const [tab,setTab]=useState<"planos"|"agenda"|"grupos">("planos");
   useEffect(()=>onSnapshot(collection(firebaseClient().db,"semaforos"),snap=>{
-    setSems(snap.docs.map(d=>{const v=d.data();return {key:d.id,id:String(v.id??d.id),endereco:String(v.endereco??""),subarea:String(v.subarea??"SEM SUBÁREA"),grupos:Array.isArray(v.grupos)?v.grupos:[]};}).sort((a,b)=>a.id.localeCompare(b.id,"pt-BR",{numeric:true})));setListError("");setReady(true);
+    setSems(snap.docs.map(d=>{const v=d.data();return {key:d.id,id:String(v["id"]??d.id),endereco:String(v["endereco"]??""),subarea:String(v["subarea"]??"SEM SUBÁREA"),grupos:Array.isArray(v["grupos"])?v["grupos"]:[]};}).sort((a,b)=>a.id.localeCompare(b.id,"pt-BR",{numeric:true})));setListError("");setReady(true);
   },()=>{setListError("Não foi possível consultar o acervo.");setSems([]);setReady(false);}),[]);
   useEffect(()=>{
     if(!selected)return;

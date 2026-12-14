@@ -1,7 +1,7 @@
 import type { Plano } from "./model";
 import type { Evento } from "./Programacao";
 
-const days=[["seg","SEGUNDA"],["ter","TERÇA"],["qua","QUARTA"],["qui","QUINTA"],["sex","SEXTA"],["sab","SÁBADO"],["dom","DOMINGO"]];
+const days=[["seg","SEGUNDA"],["ter","TERÇA"],["qua","QUARTA"],["qui","QUINTA"],["sex","SEXTA"],["sab","SÁBADO"],["dom","DOMINGO"]] as const;
 // Fixed, distinct plan colors, shared by consultation and editing.
 const palette=[
   ["#f3e8f7","#c084cf","#86198f"],["#e0f2ee","#70c7b5","#08796d"],
@@ -22,7 +22,7 @@ export function planColor(value:string){
   if(k==="PISCANTE")return ["#fff5df","#f5c66d","#9a5700"];
   if(k==="APAGADO")return ["#e5e7eb","#9ca3af","#374151"];
   const n=Number(k);
-  return Number.isInteger(n)&&n>=1&&n<=15?palette[n-1]:["#f1f5f9","#cbd5e1","#475569"];
+  return Number.isInteger(n)&&n>=1&&n<=15?palette[n-1]??["#f1f5f9","#cbd5e1","#475569"]:["#f1f5f9","#cbd5e1","#475569"];
 }
 export function cycleLabel(value:string,plans:Plano[]){
   const k=planKey(value);

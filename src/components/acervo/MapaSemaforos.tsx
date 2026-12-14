@@ -44,7 +44,7 @@ export function MapaSemaforos({signals,onSelect}:{signals:Signal[];onSelect:(s:S
       const btn=document.createElement("button");btn.type="button";btn.textContent="VER DETALHES";btn.className="text-blue-700 underline";btn.onclick=()=>onSelect(s);
       content.append(title,address,area,btn);marker.bindPopup(content);marker.addTo(group);
     }
-    if(ps.length===1)m.setView([ps[0].lat,ps[0].lng],17);
+    if(ps.length===1&&ps[0])m.setView([ps[0].lat,ps[0].lng],17);
     else if(ps.length>1)m.fitBounds(L.latLngBounds(ps.map(p=>[p.lat,p.lng] as [number,number])),{padding:[30,30],maxZoom:16});
     m.invalidateSize();
   },[library,signals,onSelect]);
