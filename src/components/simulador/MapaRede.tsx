@@ -11,12 +11,13 @@ export function MapaRede({items,time,onEdit}:{items:NetworkSignal[];time:number;
  const host=useRef<HTMLDivElement>(null),map=useRef<LMap|null>(null),layer=useRef<LayerGroup|null>(null);
  const tiles=useRef<TileLayer|null>(null);
  const [tileError,setTileError]=useState(false);
+ const [full,setFull]=useState(false);
  function toggleFull(){setFull(v=>!v);}
  useEffect(()=>{if(!full)return;const key=(e:KeyboardEvent)=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation();setFull(false);}};window.addEventListener("keydown",key,true);return()=>window.removeEventListener("keydown",key,true);},[full]);
 
  const refs=useRef<Record<string,Marker>>({});
  const live=useRef({items,time});live.current={items,time};
- const [lib,setLib]=useState<typeof import("leaflet")|null>(null),[error,setError]=useState(""),[full,setFull]=useState(false),[scale,setScale]=useState(1);
+ const [lib,setLib]=useState<typeof import("leaflet")|null>(null),[error,setError]=useState(""),[scale,setScale]=useState(1);
  const points=items.flatMap(item=>{const a=item.signal.latitude,b=item.signal.longitude,lat=Number(a.replace(",",".")),lng=Number(b.replace(",","."));return a.trim()&&b.trim()&&Number.isFinite(lat)&&Number.isFinite(lng)&&Math.abs(lat)<=90&&Math.abs(lng)<=180&&(lat!==0||lng!==0)?[{item,lat,lng}]:[];});
  const geometry=canonical(points.map(({item,lat,lng})=>({signal:item.signal,groups:item.groups,planId:item.plan.planId,lat,lng})));
  useEffect(()=>{let active=true;import("leaflet").then(L=>{if(!active||!host.current)return;const m=L.map(host.current).setView([-8.05428,-34.8813],13);map.current=m;layer.current=L.layerGroup().addTo(m);tiles.current=L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(m);tiles.current.on("tileerror",()=>setTileError(true));tiles.current.on("tileload",()=>setTileError(false));setLib(L);}).catch(()=>{if(active)setError("NÃO FOI POSSÍVEL CARREGAR O MAPA.");});return()=>{active=false;map.current?.remove();map.current=null;layer.current=null;};},[]);

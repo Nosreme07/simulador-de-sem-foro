@@ -30,3 +30,4 @@ use the editor.
 <!-- LOVABLE:END -->
 
 - Track movement-marker dragging through Leaflet's public `dragstart` and `dragend` events; its marker drag handler has no public `moving()` method.
+- Declare map fullscreen state before effects that read it, including dependency arrays, to avoid render-time initialization errors.
