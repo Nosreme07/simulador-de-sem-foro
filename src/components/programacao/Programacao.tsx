@@ -40,7 +40,7 @@ export function Diagrama({plan,grupos}:{plan:Plano;grupos:Grupo[]}){
       {rows.map((g,i)=><div key={i} className="flex items-stretch min-h-14"><div className="w-40 shrink-0 text-xs pr-2 flex items-center font-semibold">{nomeGrupo(g,grupos)}</div><div className="relative flex-1 mx-3 border-r border-slate-300" style={gridBackground}>
         <div className="absolute inset-x-0 top-1/2 h-5 -translate-y-1/2">
           {segmentosDiagrama(g,tc).map(s=><div key={s.inicio} title={phaseLabel[s.fase]+": "+s.inicio+"–"+s.fim+" s ("+(s.fim-s.inicio)+"s)"} className="absolute top-0 h-full flex items-center justify-center border-y border-black/20 text-[10px] font-semibold" style={{left:(s.inicio/tc*100)+"%",width:((s.fim-s.inicio)/tc*100)+"%",background:phaseFill(s.fase),color:s.fase==="amarelo"||s.fase==="piscante"?"#172333":"#fff"}}>
-            {s.fim-s.inicio>0&&(s.fase==="amarelo"||s.fase==="geral"||s.fase==="piscante"||s.fim-s.inicio>=Math.max(5,tc/25))&&<span className="relative z-20 whitespace-nowrap text-[9px] font-bold px-px" style={{textShadow:s.fase==="piscante"?"0 0 2px white":undefined}}>{s.fim-s.inicio}s</span>}
+            {s.fim-s.inicio>0&&(s.fase==="amarelo"||s.fase==="geral"||s.fase==="piscante"||s.fim-s.inicio>=Math.max(5,tc/25))&&<span className="relative z-20 whitespace-nowrap text-[9px] font-bold px-px" style={{backgroundColor:s.fase==="piscante"?"#ffffff":undefined,borderRadius:s.fase==="piscante"?"2px":undefined}}>{s.fim-s.inicio}s</span>}
           </div>)}
           <div aria-hidden="true" className="absolute inset-0 pointer-events-none z-10 opacity-40" style={gridBackground}/>
         </div>
