@@ -4,6 +4,8 @@ import { firebaseClient } from "@/integrations/firebase/client";
 import { Button } from "@/components/ui/button";
 import { EditorProgramacao } from "./EditorProgramacao";
 import { AgendaSemanal } from "./AgendaSemanal";
+import { exportarFicha } from "./exportarFicha";
+import { toast } from "sonner";
 import { segmentosDiagrama, tempos, ordenarPlanos, faixasEstagios, type Grupo, type Plano, type FaseDiagrama } from "./model";
 
 type Semaforo={key:string;id:string;endereco:string;subarea:string;grupos:Grupo[]};
@@ -50,6 +52,7 @@ export function Diagrama({plan,grupos}:{plan:Plano;grupos:Grupo[]}){
 }
 export function Programacao({onEditing}:{onEditing:(value:boolean)=>void}){
   const [editing,setEditing]=useState(false);
+  const [exporting,setExporting]=useState(false);
   function toggleEdit(value:boolean){setEditing(value);onEditing(value);}
   const [sems,setSems]=useState<Semaforo[]>([]);
   const [search,setSearch]=useState("");
@@ -86,7 +89,7 @@ export function Programacao({onEditing}:{onEditing:(value:boolean)=>void}){
     {selected&&loaded!==selected&&<p>Carregando programação...</p>}
     {selected&&loaded===selected&&error&&<p role="alert" className="text-red-700">{error}</p>}
     {sem&&loaded===selected&&!error&&editing?<EditorProgramacao key={selected} semaforo={sem} initial={current} grupos={grupos} onClose={()=>toggleEdit(false)} diagram={p=><Diagrama plan={p} grupos={grupos}/>} />:sem&&loaded===selected&&!error&&<>
-      <div className="flex justify-end"><Button onClick={()=>toggleEdit(true)}>Editar programação</Button></div>
+      <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={!current||exporting} onClick={async()=>{if(!sem||!current)return;setExporting(true);try{await exportarFicha(sem,current,grupos);}catch(e){toast.error(e instanceof Error?e.message:"Não foi possível exportar o PDF.");}finally{setExporting(false);}}}>{exporting?"Gerando PDF...":"Exportar PDF"}</Button><Button onClick={()=>toggleEdit(true)}>Editar programação</Button></div>
       <div className="flex flex-wrap gap-2">{([["planos","Planos"],["agenda","Agendamento semanal"],["grupos","Grupos"]] as const).map(([v,t])=><Button key={v} variant={tab===v?"default":"outline"} onClick={()=>setTab(v)}>{t}</Button>)}</div>
       <div className="rounded-xl border bg-card p-4 space-y-4">
         {tab==="planos"?<>{plans.length===0?<p>Nenhum plano cadastrado neste semáforo.</p>:<><div className="flex flex-wrap gap-2">{plans.map(p=><Button key={p.planId} variant={p===plan?"default":"outline"} className={p===plan?"bg-[#2f3b4c] text-white ring-2 ring-orange-400 ring-offset-2":""} onClick={()=>setPlanId(String(p.planId))}>{titulo(p)}</Button>)}</div>{plan&&<><h3 className="font-semibold text-lg">{titulo(plan)}</h3>{plan.type!=="special"&&<div className="flex gap-6 text-sm"><span>Tempo de ciclo: <b>{plan.tc??120}s</b></span><span>Defasagem: <b>{plan.offset??0}s</b></span></div>}<Diagrama plan={plan} grupos={grupos}/></>}</>}</>:tab==="agenda"?<AgendaSemanal agenda={current?.agendamento??{}} plans={plans}/>:<ul className="space-y-2">{grupos.map((g,i)=><li key={i} className="border-b py-2"><b>{g.id}</b> — {g.nome??g.name??g.phase??"Sem nome"}</li>)}</ul>}
