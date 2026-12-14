@@ -103,7 +103,7 @@ export async function exportarFicha(sem:MapSignal,data:Dados,groups:Grupo[]){
  for(const [i,g] of rows.entries()){
   const h=tableHeights[i]??9;if(y+h>limit){page();planHeader();tableHeader();}
   const t=tempos(g,tc),vals=[nameOf(g),g.stage??1,t.start,t.verde,t.piscante,t.amarelo,t.geral];let x=left;
-  for(const [j,v] of vals.entries()){const w=widths[j]!;pdf.setFontSize(8);pdf.setFont("helvetica","normal");if(j>0){pdf.setFillColor(bg[j]!);pdf.roundedRect(x+(w-12)/2,y+(h-6)/2,12,6,.7,.7,"F");}pdf.setTextColor(fg[j]!);const lines=pdf.splitTextToSize(String(v),w-4) as string[];pdf.text(lines,x+w/2,y+h/2-(lines.length-1)*1.5+1,{align:"center"});x+=w;}
+  for(const [j,v] of vals.entries()){const w=widths[j]!;pdf.setFontSize(8);pdf.setFont("helvetica","normal");if(j>0){pdf.setFillColor(bg[j]!);pdf.roundedRect(x+(w-12)/2,y+(h-6)/2,12,6,.7,.7,"F");}pdf.setTextColor(fg[j]!);const lines=pdf.splitTextToSize(String(v),w-4) as string[];pdf.text(lines,j===0?x+2:x+w/2,y+h/2-(lines.length-1)*1.5+1,{align:j===0?"left":"center"});x+=w;}
   pdf.setDrawColor("#d1d5db");pdf.setLineWidth(.15);pdf.line(left,y+h,right,y+h);y+=h;
  }
  if(!rows.length)paragraph("NENHUM GRUPO CONFIGURADO.");
