@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Signal } from "./Acervo";
 import type { Map as LeafletMap, LayerGroup } from "leaflet";
-import "leaflet/dist/leaflet.css";
+
 
 const iconHtml='<svg xmlns="http://www.w3.org/2000/svg" width="32" height="42" viewBox="0 0 32 42"><path d="M16 41L7 28A15 15 0 1 1 25 28Z" fill="#2f3b4c" stroke="white" stroke-width="1.5"/><rect x="9" y="3" width="14" height="24" rx="3" fill="#111827"/><circle cx="16" cy="8" r="3" fill="#ef4444"/><circle cx="16" cy="15" r="3" fill="#facc15"/><circle cx="16" cy="22" r="3" fill="#22c55e"/></svg>';
 function points(signals:Signal[]){
