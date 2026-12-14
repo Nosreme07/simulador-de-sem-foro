@@ -3,7 +3,7 @@ import {doc,runTransaction} from "firebase/firestore";
 import {firebaseClient} from "@/integrations/firebase/client";
 import {Button} from "@/components/ui/button";
 import {toast} from "sonner";
-import type {Map as LMap,Marker,LayerGroup} from "leaflet";
+import type {Map as LMap,Marker,LayerGroup,TileLayer} from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type {Grupo,Plano} from "../programacao/model";
 import {canonical} from "../programacao/validation";
@@ -48,9 +48,11 @@ export function MapaMovimentos({signal,plan,groups,elapsed,offset,onSaved}:{sign
   const [globalScale,setGlobalScale]=useState(1);
   const [lib,setLib]=useState<typeof import("leaflet")|null>(null);
   const host=useRef<HTMLDivElement>(null),map=useRef<LMap|null>(null),layer=useRef<LayerGroup|null>(null);
- const fullscreenHost=useRef<HTMLDivElement>(null);
- useEffect(()=>{const changed=()=>{if(!document.fullscreenElement)setFull(false);};document.addEventListener("fullscreenchange",changed);return()=>document.removeEventListener("fullscreenchange",changed);},[]);
- async function toggleFull(){if(full){if(document.fullscreenElement===fullscreenHost.current)await document.exitFullscreen().catch(()=>{});setFull(false);}else{setFull(true);try{await fullscreenHost.current?.requestFullscreen();}catch{/* CSS fallback */}}}
+ const tiles=useRef<TileLayer|null>(null);
+ const [tileError,setTileError]=useState(false);
+ function toggleFull(){setFull(v=>!v);}
+ useEffect(()=>{if(!full)return;const key=(e:KeyboardEvent)=>{if(e.key==="Escape"){e.preventDefault();e.stopPropagation();setFull(false);}};window.addEventListener("keydown",key,true);return()=>window.removeEventListener("keydown",key,true);},[full]);
+
   const markerRefs=useRef<Record<string,Marker>>({});
   const draggingIds=useRef(new Set<string>());
   const live=useRef({plan,elapsed,offset});live.current={plan,elapsed,offset};
@@ -76,12 +78,19 @@ export function MapaMovimentos({signal,plan,groups,elapsed,offset,onSaved}:{sign
       if(!alive||!host.current)return;
       const m=L.map(host.current).setView([lat,lng],18);
       map.current=m;layer.current=L.layerGroup().addTo(m);
-      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(m);
+      tiles.current=L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(m);tiles.current.on("tileerror",()=>setTileError(true));tiles.current.on("tileload",()=>setTileError(false));
       setLib(L);
     }).catch(()=>{if(alive)setError("NÃO FOI POSSÍVEL CARREGAR O MAPA.");});
     return ()=>{alive=false;map.current?.remove();map.current=null;layer.current=null;markerRefs.current={};draggingIds.current.clear();};
   },[valid]);
-  useEffect(()=>{const el=host.current;if(!el||!lib)return;const resize=()=>map.current?.invalidateSize({pan:false});const observer=new ResizeObserver(resize);observer.observe(el);const frame=requestAnimationFrame(resize);return()=>{observer.disconnect();cancelAnimationFrame(frame);};},[lib,full,editing]);
+  useEffect(()=>{const el=host.current,m=map.current;if(!el||!m||!lib)return;
+ const center=m.getCenter(),zoom=m.getZoom();
+ const resize=()=>{if(el.clientWidth&&el.clientHeight)m.invalidateSize({pan:true,animate:false});};
+ const observer=new ResizeObserver(resize);observer.observe(el);
+ const frame=requestAnimationFrame(resize);
+ const settled=window.setTimeout(()=>{resize();m.setView(center,zoom,{animate:false});tiles.current?.redraw();},250);
+ return()=>{observer.disconnect();cancelAnimationFrame(frame);window.clearTimeout(settled);};
+ },[lib,full]);
   // Rebuild only when geometry or edit mode changes, not on each clock tick.
   const groupSignature=canonical(all);
   useEffect(()=>{
@@ -137,9 +146,9 @@ export function MapaMovimentos({signal,plan,groups,elapsed,offset,onSaved}:{sign
   }
   function cancel(){setAim(false);setCenter(baseCenter);map.current?.setView([Number(baseCenter.latitude.replace(",",".")),Number(baseCenter.longitude.replace(",","."))],18);setPositions(initialVisual(signal,plan,groups));setBaseline(canonical(signal.visual));setEditing(false);}
   if(!valid)return <p className="rounded border p-4 text-sm">SEMÁFORO SEM COORDENADAS VÁLIDAS. CORRIJA A LOCALIZAÇÃO NO ACERVO.</p>;
-  return <div ref={fullscreenHost} className={full?"fixed inset-0 z-[60] bg-background p-4 overflow-auto space-y-3":"space-y-3"}>
+  return <div data-map-expanded={full?"true":undefined} className={full?"fixed inset-0 z-[60] bg-background p-4 overflow-auto space-y-3":"space-y-3"}>
     <div className="flex flex-wrap gap-2 items-center"><Button size="sm" variant={editing?"default":"outline"} onClick={()=>setEditing(true)}>Editar posições</Button><Button size="sm" variant="outline" onClick={toggleFull}>{full?"Sair da tela cheia":"Tela cheia"}</Button><Button size="sm" variant="outline" onClick={()=>map.current?.setView([lat,lng],18)}>Centralizar</Button><label className="text-xs flex items-center gap-2">ESCALA DO MAPA<input type="range" min=".2" max="3" step=".1" value={globalScale} onChange={e=>setGlobalScale(Number(e.target.value))}/></label></div>
-    {error&&<p role="alert" className="text-red-700">{error}</p>}
+    {error&&<p role="alert" className="text-red-700">{error}</p>}{tileError&&<div role="status" className="flex flex-wrap items-center gap-2 text-xs text-amber-800">NÃO FOI POSSÍVEL CARREGAR PARTE DO MAPA.<Button size="sm" variant="outline" onClick={()=>{setTileError(false);map.current?.invalidateSize({pan:true});tiles.current?.redraw();}}>Recarregar mapa</Button></div>}
     <div className="relative"><div ref={host} className={"relative z-0 rounded-lg border bg-slate-100 w-full "+(full?"h-[65vh]":"h-[520px]")} aria-label="Mapa dos movimentos semafóricos"/>{aim&&<div aria-hidden="true" className="absolute inset-0 pointer-events-none z-10 flex items-center justify-center"><div className="relative size-10"><span className="absolute top-1/2 left-0 right-0 h-0.5 bg-red-600 shadow"/><span className="absolute left-1/2 top-0 bottom-0 w-0.5 bg-red-600 shadow"/><span className="absolute inset-2 border-2 border-red-600 rounded-full"/></div></div>}</div>
     <div className="flex flex-wrap items-center gap-2 text-xs"><span>LAT: {center.latitude} · LNG: {center.longitude}</span>{!aim?<Button size="sm" variant="outline" disabled={busy||!lib} onClick={()=>{setEditing(true);setAim(true);}}>Ajustar coordenada central</Button>:<><span className="font-semibold text-red-700">MOVA O MAPA ATÉ A MIRA FICAR NO CENTRO DO CRUZAMENTO.</span><Button size="sm" onClick={()=>{const c=map.current?.getCenter();if(!c)return;setCenter({latitude:c.lat.toFixed(7),longitude:c.lng.toFixed(7)});setAim(false);}}>Aplicar coordenada</Button><Button size="sm" variant="outline" onClick={()=>{setAim(false);map.current?.setView([lat,lng],18);}}>Cancelar ajuste</Button></>}</div>
     {editing&&!aim&&<div className="rounded-lg border p-3 space-y-3"><p className="text-sm">ARRASTE CADA GRUPO SOBRE A VIA. SELECIONE O SENTIDO, A ROTAÇÃO E O TAMANHO. O NÚMERO DO SEMÁFORO TAMBÉM PODE SER ARRASTADO.</p><div className="flex flex-wrap gap-2"><Button size="sm" variant={selected==="label_pos"?"default":"outline"} onClick={()=>setSelected("label_pos")}>NÚMERO DO SEMÁFORO</Button>{all.map(g=><Button key={g.id} size="sm" variant={selected===g.id?"default":"outline"} onClick={()=>setSelected(String(g.id))}>{g.id} — {g.nome??g.name??g.phase}</Button>)}</div>

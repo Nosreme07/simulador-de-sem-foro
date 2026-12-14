@@ -204,3 +204,18 @@
 }
 
 :root { --background: #f1f5f9; --foreground: #172333; --card: #ffffff; --card-foreground: #172333; --primary: #2f3b4c; --primary-foreground: #ffffff; --accent: #fed7aa; --accent-foreground: #7c2d12; --ring: #ea580c; --muted: #e2e8f0; --muted-foreground: #475569; --border: #cbd5e1; --input: #cbd5e1; --font-display: var(--font-sans); }
+
+/* Expand the existing Leaflet container without entering browser fullscreen.
+   Radix dialog transforms otherwise make fixed descendants relative to the modal. */
+[role="dialog"]:has([data-map-expanded="true"]) {
+  inset: 0 !important;
+  width: 100% !important;
+  max-width: none !important;
+  height: 100dvh !important;
+  max-height: none !important;
+  translate: none !important;
+  transform: none !important;
+  overflow: visible !important;
+  animation: none !important;
+}
+[data-map-expanded="true"] { width: 100%; height: 100dvh; }
