@@ -223,3 +223,8 @@
 /* Keep loaded raster tiles visible and correctly sized even during layout changes. */
 .leaflet-container img.leaflet-tile { max-width: none !important; max-height: none !important; }
 .leaflet-container img.leaflet-tile-loaded { visibility: visible !important; }
+
+/* Raster canvas tiles must remain independent of global img rules. */
+.leaflet-streetRaster-pane { z-index: 200; }
+.leaflet-container canvas.leaflet-tile { position: absolute; max-width: none !important; max-height: none !important; }
+.leaflet-container canvas.leaflet-tile[data-raster-ready="true"] { visibility: visible !important; opacity: 1 !important; }
