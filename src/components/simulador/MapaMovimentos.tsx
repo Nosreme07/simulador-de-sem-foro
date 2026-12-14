@@ -8,6 +8,8 @@ import "leaflet/dist/leaflet.css";
 import type {Grupo,Plano} from "../programacao/model";
 import {canonical} from "../programacao/validation";
 import {estadoGrupo} from "./engine";
+import {tempos} from "../programacao/model";
+import {nextCopyId,validTimes} from "./editGroups";
 
 const types=["frente","esquerda","direita","pedestre","ciclista"] as const;
 export type Movement=typeof types[number];
@@ -35,7 +37,7 @@ export function initialVisual(signal:Signal,plan:Plano,groups:Grupo[]){
   next.label_pos={...next.label_pos,x:num(next.label_pos?.x,100),y:num(next.label_pos?.y,110)};
   return next;
 }
-export function MapaMovimentos({signal,plan,groups,elapsed,offset}:{signal:Signal;plan:Plano;groups:Grupo[];elapsed:number;offset:number}){
+export function MapaMovimentos({signal,plan,groups,elapsed,offset,onSaved}:{signal:Signal;plan:Plano;groups:Grupo[];elapsed:number;offset:number;onSaved?:(positions:VisualConfig)=>void}){
   const [editing,setEditing]=useState(false);
   const [selected,setSelected]=useState(String(groups[0]?.id??""));
   const [positions,setPositions]=useState(()=>initialVisual(signal,plan,groups));
@@ -49,9 +51,15 @@ export function MapaMovimentos({signal,plan,groups,elapsed,offset}:{signal:Signa
   const markerRefs=useRef<Record<string,Marker>>({});
   const lat=Number(signal.latitude.replace(",",".")),lng=Number(signal.longitude.replace(",","."));
   const valid=!!signal.latitude.trim()&&!!signal.longitude.trim()&&Number.isFinite(lat)&&Number.isFinite(lng)&&Math.abs(lat)<=90&&Math.abs(lng)<=180&&!(lat===0&&lng===0);
-  const extra=Object.entries(positions).filter(([id,v])=>id!=="label_pos"&&v.isSimulatedDuplicate&&!groups.some(g=>g.id===id)).map(([id,v])=>({id,name:v.realName??id,start:v.start,verde:v.verde,vmPiscante:v.vmPiscante,yellow:v.yellow} as Grupo));
-  const all=[...groups,...extra];
+  const all=[...groups.filter(g=>!String(g.id).includes("_C")), ...Object.entries(positions).filter(([id,v])=>id!=="label_pos"&&v.isSimulatedDuplicate).map(([id,v])=>({id,nome:v.realName??id,start:v.start??0,verde:v.verde??0,vmPiscante:v.vmPiscante??0,yellow:v.yellow??0,allRed:0} as Grupo))];
   const selectedPos=positions[selected];
+  function duplicate(){
+    const g=all.find(g=>g.id===selected);if(!g||!selectedPos)return;
+    const id=nextCopyId(selected,Object.keys(positions));
+    const t=tempos(g,plan.tc??120);
+    setPositions(old=>({...old,[id]:{...selectedPos,x:num(selectedPos.x,100)+15,y:num(selectedPos.y,100)+15,isSimulatedDuplicate:true,realName:(g.nome??g.name??selected).replace(/ \(CÓPIA\)$/i,"")+" (CÓPIA)",start:t.start,verde:t.verde,vmPiscante:t.piscante,yellow:t.amarelo}}));setSelected(id);
+  }
+  function removeCopy(){if(!selectedPos?.isSimulatedDuplicate)return;setPositions(old=>{const n={...old};delete n[selected];return n;});setSelected(String(groups.find(g=>!String(g.id).includes("_C"))?.id??""));}
   function patch(id:string,value:Partial<Position>){setPositions(old=>({...old,[id]:{...old[id],...value}}));}
   useEffect(()=>{
     if(!valid)return;
@@ -106,11 +114,13 @@ export function MapaMovimentos({signal,plan,groups,elapsed,offset}:{signal:Signa
     }
   },[lib,positions,plan,elapsed,offset,editing,selected,globalScale,groupSignature]);
   async function save(){
-    if(busy)return;setBusy(true);
+    if(busy)return;
+    if(!["PISCANTE","APAGADO"].includes(String(plan.planId).toUpperCase())&&all.some(g=>positions[String(g.id)]?.isSimulatedDuplicate&&!validTimes(g,plan.tc??0))){toast.error("TEMPOS DA CÓPIA INVÁLIDOS.");return;}
+    setBusy(true);
     try{
       const db=firebaseClient().db,ref=doc(db,"semaforos",signal.key);
       await runTransaction(db,async tx=>{const snap=await tx.get(ref);if(!snap.exists())throw Error("SEMÁFORO NÃO ENCONTRADO.");if(canonical(snap.data().posicoesVisuais??{})!==baseline)throw Error("POSIÇÕES ALTERADAS POR OUTRO USUÁRIO. REABRA O MAPA.");tx.update(ref,{posicoesVisuais:positions});});
-      setBaseline(canonical(positions));setEditing(false);toast.success("POSIÇÕES VISUAIS SALVAS.");
+      setBaseline(canonical(positions));onSaved?.(positions);setEditing(false);toast.success("POSIÇÕES VISUAIS SALVAS.");
     }catch(e){toast.error(e instanceof Error?e.message:"NÃO FOI POSSÍVEL SALVAR.");}finally{setBusy(false);}
   }
   function cancel(){setPositions(initialVisual(signal,plan,groups));setBaseline(canonical(signal.visual));setEditing(false);}
@@ -120,7 +130,7 @@ export function MapaMovimentos({signal,plan,groups,elapsed,offset}:{signal:Signa
     {error&&<p role="alert" className="text-red-700">{error}</p>}
     <div ref={host} className={"relative z-0 rounded-lg border bg-slate-100 w-full "+(full?"h-[65vh]":"h-[520px]")} aria-label="Mapa dos movimentos semafóricos"/>
     {editing&&<div className="rounded-lg border p-3 space-y-3"><p className="text-sm">ARRASTE CADA GRUPO SOBRE A VIA. SELECIONE O SENTIDO, A ROTAÇÃO E O TAMANHO. O NÚMERO DO SEMÁFORO TAMBÉM PODE SER ARRASTADO.</p><div className="flex flex-wrap gap-2">{all.map(g=><Button key={g.id} size="sm" variant={selected===g.id?"default":"outline"} onClick={()=>setSelected(String(g.id))}>{g.id} — {g.nome??g.name??g.phase}</Button>)}</div>
-    {selectedPos&&<div className="grid gap-3 sm:grid-cols-3"><div className="text-xs sm:col-span-3">FORMATO DO ÍCONE<div className="flex flex-wrap gap-2 mt-2">{types.map(t=><button key={t} type="button" aria-pressed={selectedPos.tipo===t} disabled={busy} onClick={()=>patch(selected,{tipo:t})} className={"rounded border p-2 flex flex-col items-center gap-1 "+(selectedPos.tipo===t?"bg-blue-100 border-blue-600":"bg-card")}><svg width="32" height="32" viewBox="0 0 40 40" dangerouslySetInnerHTML={{__html:shape(t,"#2563eb")}}/><span>{t.toUpperCase()}</span></button>)}</div></div><label className="text-xs">ROTAÇÃO: {num(selectedPos.r,0)}°<input className="w-full" type="range" min="0" max="360" step="1" value={num(selectedPos.r,0)%360<0?num(selectedPos.r,0)%360+360:num(selectedPos.r,0)%360} onChange={e=>patch(selected,{r:Number(e.target.value)})}/></label><label className="text-xs">TAMANHO: {num(selectedPos.scale,1).toFixed(1)}x<input className="w-full" type="range" min=".2" max="5" step=".1" value={num(selectedPos.scale,1)} onChange={e=>patch(selected,{scale:Number(e.target.value)})}/></label></div>}
+    {selectedPos&&<div className="grid gap-3 sm:grid-cols-3"><div className="sm:col-span-3 flex gap-2"><Button size="sm" disabled={busy} onClick={duplicate}>Duplicar grupo</Button>{selectedPos.isSimulatedDuplicate&&<Button size="sm" variant="destructive" disabled={busy} onClick={removeCopy}>Remover cópia</Button>}</div>{selectedPos.isSimulatedDuplicate&&!(["PISCANTE","APAGADO"].includes(String(plan.planId).toUpperCase()))&&<div className="sm:col-span-3 grid grid-cols-2 gap-2">{([["start","INÍCIO"],["verde","VERDE"],["vmPiscante","VM PISCANTE"],["yellow","AMARELO"]] as const).map(([k,label])=><label key={k} className="text-xs">{label}<input type="number" min="0" max={plan.tc??120} step="1" className="w-full border rounded p-2" value={num(selectedPos[k],0)} onChange={e=>patch(selected,{[k]:Number(e.target.value)})}/></label>)}</div>}<div className="text-xs sm:col-span-3">FORMATO DO ÍCONE<div className="flex flex-wrap gap-2 mt-2">{types.map(t=><button key={t} type="button" aria-pressed={selectedPos.tipo===t} disabled={busy} onClick={()=>patch(selected,{tipo:t})} className={"rounded border p-2 flex flex-col items-center gap-1 "+(selectedPos.tipo===t?"bg-blue-100 border-blue-600":"bg-card")}><svg width="32" height="32" viewBox="0 0 40 40" dangerouslySetInnerHTML={{__html:shape(t,"#2563eb")}}/><span>{t.toUpperCase()}</span></button>)}</div></div><label className="text-xs">ROTAÇÃO: {num(selectedPos.r,0)}°<input className="w-full" type="range" min="0" max="360" step="1" value={num(selectedPos.r,0)%360<0?num(selectedPos.r,0)%360+360:num(selectedPos.r,0)%360} onChange={e=>patch(selected,{r:Number(e.target.value)})}/></label><label className="text-xs">TAMANHO: {num(selectedPos.scale,1).toFixed(1)}x<input className="w-full" type="range" min=".2" max="5" step=".1" value={num(selectedPos.scale,1)} onChange={e=>patch(selected,{scale:Number(e.target.value)})}/></label></div>}
     <div className="flex gap-2"><Button disabled={busy} onClick={save}>{busy?"Salvando...":"Salvar posições"}</Button><Button variant="outline" disabled={busy} onClick={cancel}>Cancelar</Button></div></div>}
   </div>;
 }
