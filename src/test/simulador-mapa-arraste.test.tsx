@@ -1,5 +1,5 @@
 import {afterEach, describe, expect, it, vi} from "vitest";
-import {cleanup, render, waitFor, act} from "@testing-library/react";
+import {cleanup, render, waitFor, act, fireEvent} from "@testing-library/react";
 import * as L from "leaflet";
 import {MapaMovimentos} from "@/components/simulador/MapaMovimentos";
 
@@ -32,5 +32,26 @@ describe("atualização dos movimentos durante o arraste",()=>{
     expect(view.container.querySelector(".movement-marker")?.innerHTML).toContain("#00a651");
     act(()=>{marker.fire("dragend");});
     await waitFor(()=>expect(view.container.querySelector(".movement-marker")?.innerHTML).toContain("#ef4444"));
+  });
+
+  it.each([".movement-marker",".movement-label"])("arrasta %s e remove o mapa sem erro de baseVal",async selector=>{
+    vi.stubGlobal("ResizeObserver",class {observe(){} disconnect(){}});
+    const view=render(<MapaMovimentos signal={signal} plan={plan} groups={groups} elapsed={0} offset={0}/>);
+    await waitFor(()=>expect(view.container.querySelector(".movement-marker")).not.toBeNull());
+    fireEvent.click(view.getByRole("button",{name:/^Editar posições$/}));
+    const element=view.container.querySelector<HTMLElement>(selector);
+    if(!element)throw new Error("Marcador não encontrado");
+    const before=L.DomUtil.getPosition(element).clone();
+    const down=new MouseEvent("mousedown",{bubbles:true,clientX:100,clientY:100,button:0,buttons:1});
+    Object.defineProperty(down,"which",{value:1});
+    fireEvent(element,down);
+    // The event must originate on an element and bubble to document, as a real gesture does.
+    fireEvent.mouseMove(element,{clientX:120,clientY:115,button:0,buttons:1});
+    fireEvent.mouseMove(element,{clientX:140,clientY:130,button:0,buttons:1});
+    expect(L.DomUtil.getPosition(element).x).toBe(before.x+40);
+    expect(L.DomUtil.getPosition(element).y).toBe(before.y+30);
+    fireEvent.mouseUp(element,{clientX:140,clientY:130,button:0,buttons:0});
+    await waitFor(()=>expect(view.container.querySelector(".movement-marker")).not.toBeNull());
+    expect(()=>view.unmount()).not.toThrow();
   });
 });
