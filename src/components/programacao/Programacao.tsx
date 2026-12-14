@@ -8,7 +8,7 @@ import { exportarFicha } from "./exportarFicha";
 import { toast } from "sonner";
 import { segmentosDiagrama, tempos, ordenarPlanos, faixasEstagios, type Grupo, type Plano, type FaseDiagrama } from "./model";
 
-type Semaforo={key:string;id:string;endereco:string;subarea:string;grupos:Grupo[]};
+type Semaforo={key:string;id:string;endereco:string;subarea:string;grupos:Grupo[];latitude:string;longitude:string;visual:import("../simulador/MapaMovimentos").VisualConfig;legacy:Record<string,import("../simulador/MapaMovimentos").VisualConfig>};
 export type Evento={hora:string;nomePlano:string};
 export type Dados={grupos?:Grupo[];planos?:Plano[];agendamento?:Record<string,Evento[]>;observacoes?:string;ultima_atualizacao?:Timestamp;motivo_edicao?:string;usuario_edicao?:string;subarea?:string};
 const cor:Record<FaseDiagrama,string>={verde:"#00a651",piscante:"#ef4444",amarelo:"#ffc000",vermelho:"#ef4444",geral:"#991b1b",apagado:"#64748b"};
@@ -66,7 +66,7 @@ export function Programacao({onEditing}:{onEditing:(value:boolean)=>void}){
   const [planId,setPlanId]=useState("");
   const [tab,setTab]=useState<"planos"|"agenda"|"grupos">("planos");
   useEffect(()=>onSnapshot(collection(firebaseClient().db,"semaforos"),snap=>{
-    setSems(snap.docs.map(d=>{const v=d.data();return {key:d.id,id:String(v["id"]??d.id),endereco:String(v["endereco"]??""),subarea:String(v["subarea"]??"SEM SUBÁREA"),grupos:Array.isArray(v["grupos"])?v["grupos"]:[]};}).sort((a,b)=>a.id.localeCompare(b.id,"pt-BR",{numeric:true})));setListError("");setReady(true);
+    setSems(snap.docs.map(d=>{const v=d.data();return {key:d.id,id:String(v["id"]??d.id),endereco:String(v["endereco"]??""),subarea:String(v["subarea"]??"SEM SUBÁREA"),grupos:Array.isArray(v["grupos"])?v["grupos"]:[],latitude:String(v["latitude"]??v["lat"]??v["Latitude"]??""),longitude:String(v["longitude"]??v["lng"]??v["Longitude"]??""),visual:v["posicoesVisuais"]??{},legacy:Object.fromEntries(Object.entries(v).filter(([k])=>k.startsWith("posicoesVisuais_")))};}).sort((a,b)=>a.id.localeCompare(b.id,"pt-BR",{numeric:true})));setListError("");setReady(true);
   },()=>{setListError("Não foi possível consultar o acervo.");setSems([]);setReady(false);}),[]);
   useEffect(()=>{
     if(!selected)return;
