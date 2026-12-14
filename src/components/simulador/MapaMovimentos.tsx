@@ -1,6 +1,4 @@
 import {useEffect,useRef,useState} from "react";
-import {doc,runTransaction} from "firebase/firestore";
-import {firebaseClient} from "@/integrations/firebase/client";
 import {Button} from "@/components/ui/button";
 import {toast} from "sonner";
 import type {Map as LMap,Marker,LayerGroup} from "leaflet";
@@ -41,7 +39,7 @@ export function MapaMovimentos({signal,plan,groups,elapsed,offset,onSaved}:{sign
   const [editing,setEditing]=useState(false);
   const [selected,setSelected]=useState(String(groups[0]?.id??""));
   const [positions,setPositions]=useState(()=>initialVisual(signal,plan,groups));
-  const [baseline,setBaseline]=useState(()=>canonical(signal.visual));
+  const [appliedPositions,setAppliedPositions]=useState(()=>initialVisual(signal,plan,groups));
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [full,setFull]=useState(false);
@@ -142,12 +140,11 @@ export function MapaMovimentos({signal,plan,groups,elapsed,offset,onSaved}:{sign
     if(!["PISCANTE","APAGADO"].includes(String(plan.planId).toUpperCase())&&all.some(g=>positions[String(g.id)]?.isSimulatedDuplicate&&!validTimes(g,plan.tc??0))){toast.error("TEMPOS DA CÓPIA INVÁLIDOS.");return;}
     setBusy(true);
     try{
-      const db=firebaseClient().db,ref=doc(db,"semaforos",signal.key);
-      await runTransaction(db,async tx=>{const snap=await tx.get(ref);if(!snap.exists())throw Error("SEMÁFORO NÃO ENCONTRADO.");if(canonical(snap.data()["posicoesVisuais"]??{})!==baseline)throw Error("POSIÇÕES ALTERADAS POR OUTRO USUÁRIO. REABRA O MAPA.");const v=snap.data();const current={latitude:String(v["latitude"]??v["lat"]??v["Latitude"]??""),longitude:String(v["longitude"]??v["lng"]??v["Longitude"]??"")};if(canonical(current)!==canonical(baseCenter))throw Error("COORDENADAS ALTERADAS POR OUTRO USUÁRIO. REABRA O MAPA.");tx.update(ref,{posicoesVisuais:positions,latitude:center.latitude,longitude:center.longitude});});
-      setBaseline(canonical(positions));setBaseCenter(center);onSaved?.(positions,center);setEditing(false);toast.success("POSIÇÕES VISUAIS SALVAS.");
-    }catch(e){toast.error(e instanceof Error?e.message:"NÃO FOI POSSÍVEL SALVAR.");}finally{setBusy(false);}
+      onSaved?.(structuredClone(positions),{...center});
+      setAppliedPositions(structuredClone(positions));setBaseCenter(center);setEditing(false);toast.success("AJUSTES APLICADOS. USE SALVAR CONFIGURAÇÕES DA REDE PARA GRAVAR.");
+    }catch(e){toast.error(e instanceof Error?e.message:"NÃO FOI POSSÍVEL APLICAR.");}finally{setBusy(false);}
   }
-  function cancel(){setAim(false);setCenter(baseCenter);map.current?.setView([Number(baseCenter.latitude.replace(",",".")),Number(baseCenter.longitude.replace(",","."))],18);setPositions(initialVisual(signal,plan,groups));setBaseline(canonical(signal.visual));setEditing(false);}
+  function cancel(){setAim(false);setCenter(baseCenter);map.current?.setView([Number(baseCenter.latitude.replace(",",".")),Number(baseCenter.longitude.replace(",","."))],18);setPositions(structuredClone(appliedPositions));setEditing(false);}
   if(!valid)return <p className="rounded border p-4 text-sm">SEMÁFORO SEM COORDENADAS VÁLIDAS. CORRIJA A LOCALIZAÇÃO NO ACERVO.</p>;
   return <div data-map-expanded={full?"true":undefined} className={full?"fixed inset-0 z-[60] bg-background p-4 overflow-auto space-y-3":"space-y-3"}>
     <div className="flex flex-wrap gap-2 items-center"><Button size="sm" variant={editing?"default":"outline"} onClick={()=>setEditing(true)}>Editar posições</Button><Button size="sm" variant="outline" onClick={toggleFull}>{full?"Sair da tela cheia":"Tela cheia"}</Button><Button size="sm" variant="outline" onClick={()=>map.current?.setView([lat,lng],18)}>Centralizar</Button><label className="text-xs flex items-center gap-2">ESCALA DO MAPA<input type="range" min=".2" max="3" step=".1" value={globalScale} onChange={e=>setGlobalScale(Number(e.target.value))}/></label></div>
@@ -156,6 +153,6 @@ export function MapaMovimentos({signal,plan,groups,elapsed,offset,onSaved}:{sign
     <div className="flex flex-wrap items-center gap-2 text-xs"><span>LAT: {center.latitude} · LNG: {center.longitude}</span>{!aim?<Button size="sm" variant="outline" disabled={busy||!lib} onClick={()=>{setEditing(true);setAim(true);}}>Ajustar coordenada central</Button>:<><span className="font-semibold text-red-700">MOVA O MAPA ATÉ A MIRA FICAR NO CENTRO DO CRUZAMENTO.</span><Button size="sm" onClick={()=>{const c=map.current?.getCenter();if(!c)return;setCenter({latitude:c.lat.toFixed(7),longitude:c.lng.toFixed(7)});setAim(false);}}>Aplicar coordenada</Button><Button size="sm" variant="outline" onClick={()=>{setAim(false);map.current?.setView([lat,lng],18);}}>Cancelar ajuste</Button></>}</div>
     {editing&&!aim&&<div className="rounded-lg border p-3 space-y-3"><p className="text-sm">ARRASTE CADA GRUPO SOBRE A VIA. SELECIONE O SENTIDO, A ROTAÇÃO E O TAMANHO. O NÚMERO DO SEMÁFORO TAMBÉM PODE SER ARRASTADO.</p><div className="flex flex-wrap gap-2"><Button size="sm" variant={selected==="label_pos"?"default":"outline"} onClick={()=>setSelected("label_pos")}>NÚMERO DO SEMÁFORO</Button>{all.map(g=><Button key={g.id} size="sm" variant={selected===g.id?"default":"outline"} onClick={()=>setSelected(String(g.id))}>{g.id} — {g.nome??g.name??g.phase}</Button>)}</div>
     {selectedPos&&<div className="grid gap-3 sm:grid-cols-3">{selected==="label_pos"?<p className="sm:col-span-3 text-sm">ARRASTE O NÚMERO NO MAPA E AJUSTE SUA ROTAÇÃO E TAMANHO ABAIXO.</p>:<><label className="sm:col-span-3 text-xs">NOME DA VIA / GRUPO<input className="w-full border rounded p-2" disabled={busy} value={selectedPos.realName??all.find(g=>g.id===selected)?.nome??""} onChange={e=>patch(selected,{realName:e.target.value.toUpperCase()})}/></label><div className="sm:col-span-3 flex gap-2"><Button size="sm" disabled={busy} onClick={duplicate}>Duplicar grupo</Button>{selectedPos.isSimulatedDuplicate&&<Button size="sm" variant="destructive" disabled={busy} onClick={removeCopy}>Remover cópia</Button>}</div>{selectedPos.isSimulatedDuplicate&&!(["PISCANTE","APAGADO"].includes(String(plan.planId).toUpperCase()))&&<div className="sm:col-span-3 grid grid-cols-2 gap-2">{([["start","INÍCIO"],["verde","VERDE"],["vmPiscante","VM PISCANTE"],["yellow","AMARELO"]] as const).map(([k,label])=><label key={k} className="text-xs">{label}<input type="number" min="0" max={plan.tc??120} step="1" className="w-full border rounded p-2" value={num(selectedPos[k],0)} onChange={e=>patch(selected,{[k]:Number(e.target.value)})}/></label>)}</div>}<div className="text-xs sm:col-span-3">FORMATO DO ÍCONE<div className="flex flex-wrap gap-2 mt-2">{types.map(t=><button key={t} type="button" aria-pressed={selectedPos.tipo===t} disabled={busy} onClick={()=>patch(selected,{tipo:t})} className={"rounded border p-2 flex flex-col items-center gap-1 "+(selectedPos.tipo===t?"bg-blue-100 border-blue-600":"bg-card")}><svg width="32" height="32" viewBox="0 0 40 40" dangerouslySetInnerHTML={{__html:shape(t,"#2563eb")}}/><span>{t.toUpperCase()}</span></button>)}</div></div></>}<label className="text-xs">ROTAÇÃO: {num(selectedPos.r,0)}°<input className="w-full" type="range" min="0" max="360" step="1" value={num(selectedPos.r,0)%360<0?num(selectedPos.r,0)%360+360:num(selectedPos.r,0)%360} onChange={e=>patch(selected,{r:Number(e.target.value)})}/></label><label className="text-xs">TAMANHO: {num(selectedPos.scale,1).toFixed(1)}x<input className="w-full" type="range" min=".2" max="5" step=".1" value={num(selectedPos.scale,1)} onChange={e=>patch(selected,{scale:Number(e.target.value)})}/></label></div>}
-    <div className="flex gap-2"><Button disabled={busy} onClick={save}>{busy?"Salvando...":"Salvar posições"}</Button><Button variant="outline" disabled={busy} onClick={cancel}>Cancelar</Button></div></div>}
+    <div className="flex gap-2"><Button disabled={busy} onClick={save}>{busy?"Salvando...":"Aplicar ajustes"}</Button><Button variant="outline" disabled={busy} onClick={cancel}>Cancelar</Button></div></div>}
   </div>;
 }
