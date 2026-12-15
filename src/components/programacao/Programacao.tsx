@@ -9,6 +9,8 @@ import { toast } from "sonner";
 import { Dialog,DialogContent,DialogTitle,DialogDescription } from "@/components/ui/dialog";
 import { MapaMovimentos,type VisualConfig } from "../simulador/MapaMovimentos";
 import { canonical } from "./validation";
+import {GroupFields,type Group} from "../acervo/GroupFields";
+import {syncGroups,renameVisual} from "../acervo/syncGroups";
 import { segmentosDiagrama, tempos, ordenarPlanos, faixasEstagios, type Grupo, type Plano, type FaseDiagrama } from "./model";
 
 type Semaforo={key:string;id:string;endereco:string;subarea:string;grupos:Grupo[];latitude:string;longitude:string;visual:import("../simulador/MapaMovimentos").VisualConfig;legacy:Record<string,import("../simulador/MapaMovimentos").VisualConfig>};
@@ -56,6 +58,30 @@ export function Diagrama({plan,grupos}:{plan:Plano;grupos:Grupo[]}){
 export function Programacao({onEditing}:{onEditing:(value:boolean)=>void}){
   const [editing,setEditing]=useState(false);
   const [exporting,setExporting]=useState(false);
+  const [groupEditor,setGroupEditor]=useState<{signal:Semaforo;original:Group[];groups:Group[]}|null>(null);
+  const [savingGroups,setSavingGroups]=useState(false);
+  function closeGroups(){if(!savingGroups){setGroupEditor(null);onEditing(false);}}
+  async function saveGroups(){
+   if(!groupEditor||savingGroups)return;
+   const {signal,original,groups}=groupEditor;
+   const next=groups.map(g=>({...g,nome:g.nome.trim().toUpperCase()}));
+   if(!next.length||next.some(g=>!g.nome)||new Set(next.map(g=>g.id)).size!==next.length||original.some(g=>!next.some(n=>n.id===g.id))){toast.error("Preencha todos os grupos e preserve os identificadores existentes.");return;}
+   setSavingGroups(true);
+   try{
+    const db=firebaseClient().db,ref=doc(db,"semaforos",signal.key),prog=doc(db,"programacao",signal.key);
+    await runTransaction(db,async tx=>{
+     const snap=await tx.get(ref),programming=await tx.get(prog);
+     if(!snap.exists())throw Error("Semáforo não encontrado.");
+     const v=snap.data();
+     if(canonical(v["grupos"]??[])!==canonical(signal.grupos))throw Error("Os grupos foram alterados por outro usuário. Reabra o cadastro.");
+     const updates=Object.fromEntries(Object.entries(v).filter(([k])=>k==="posicoesVisuais"||k.startsWith("posicoesVisuais_")).map(([k,value])=>[k,renameVisual(value,next)]));
+     tx.update(ref,{grupos:next,...updates});
+     const data=syncGroups(programming.data()??{},next,String(v["subarea"]??signal.subarea),"ATUALIZAÇÃO DE GRUPOS NA PROGRAMAÇÃO");
+     if(programming.exists())tx.update(prog,data);else tx.set(prog,{semaforo_id:signal.key,...data});
+    });
+    toast.success("Grupos salvos e sincronizados.");setGroupEditor(null);onEditing(false);
+   }catch(e){toast.error(e instanceof Error?e.message:"Não foi possível salvar os grupos.");}finally{setSavingGroups(false);}
+  }
   const [positionEditor,setPositionEditor]=useState<{signal:Semaforo;plan:Plano;groups:Grupo[]}|null>(null);
   const [savingPositions,setSavingPositions]=useState(false);
   function closePositions(){if(!savingPositions&&window.confirm("Fechar editor? Ajustes ainda não salvos serão descartados.")){setPositionEditor(null);onEditing(false);}}
@@ -99,19 +125,20 @@ export function Programacao({onEditing}:{onEditing:(value:boolean)=>void}){
       <div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">Selecionar semáforo</h3><span className="text-xs rounded bg-orange-100 text-orange-900 px-2 py-1">{editing?"Modo de edição":"Consulta"}</span></div>
       {listError&&<p role="alert" className="text-red-700">{listError}</p>}
       <div className="grid gap-3 md:grid-cols-2"><input className={field} aria-label="Pesquisar semáforo" placeholder="Número ou endereço" value={search} onChange={e=>setSearch(e.target.value)}/><select className={field} aria-label="Subárea" value={area} onChange={e=>setArea(e.target.value)}><option value="">Todas as subáreas</option>{Array.from(new Set(sems.map(s=>s.subarea))).sort().map(s=><option key={s}>{s}</option>)}</select></div>
-      <select className={field} aria-label="Semáforo" disabled={editing||!!positionEditor} value={selected} onChange={e=>{setSelected(e.target.value);setPlanId("");setLoaded("");setData(null);setError("");}}><option value="">{ready?"Selecione um semáforo":"Carregando..."}</option>{sem&&!filtered.some(s=>s.key===sem.key)&&<option value={sem.key}>{sem.id} — {sem.endereco}</option>}{filtered.map(s=><option key={s.key} value={s.key}>{s.id} — {s.endereco}</option>)}</select>
+      <select className={field} aria-label="Semáforo" disabled={editing||!!positionEditor||!!groupEditor} value={selected} onChange={e=>{setSelected(e.target.value);setPlanId("");setLoaded("");setData(null);setError("");}}><option value="">{ready?"Selecione um semáforo":"Carregando..."}</option>{sem&&!filtered.some(s=>s.key===sem.key)&&<option value={sem.key}>{sem.id} — {sem.endereco}</option>}{filtered.map(s=><option key={s.key} value={s.key}>{s.id} — {s.endereco}</option>)}</select>
       {sem&&<p className="text-sm text-muted-foreground">{sem.subarea} · {grupos.length} grupo(s) · {plans.length} plano(s)</p>}
     </div>
     {selected&&loaded!==selected&&<p>Carregando programação...</p>}
     {selected&&loaded===selected&&error&&<p role="alert" className="text-red-700">{error}</p>}
     {sem&&loaded===selected&&!error&&editing?<EditorProgramacao key={selected} semaforo={sem} initial={current} grupos={grupos} onClose={()=>toggleEdit(false)} diagram={p=><Diagrama plan={p} grupos={grupos}/>} />:sem&&loaded===selected&&!error&&<>
-      <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={!current||exporting} onClick={async()=>{if(!sem||!current)return;setExporting(true);try{await exportarFicha(sem,current,grupos);}catch(e){toast.error(e instanceof Error?e.message:"Não foi possível exportar o PDF.");}finally{setExporting(false);}}}>{exporting?"Gerando PDF...":"Exportar PDF"}</Button><Button variant="outline" disabled={!grupos.length||!!positionEditor} onClick={()=>{const positioningPlan:Plano=plan??{planId:"SEM_PLANO",type:"special",tc:0,offset:0};const gs=grupos.map(g=>({...g,...positioningPlan.groups?.find(x=>x.id===g.id),nome:g.nome??g.name??g.phase??""}));setPositionEditor({signal:sem,plan:positioningPlan,groups:gs});onEditing(true);}}>Posicionar fases</Button><Button onClick={()=>toggleEdit(true)}>Editar programação</Button></div>
+      <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={!current||exporting} onClick={async()=>{if(!sem||!current)return;setExporting(true);try{await exportarFicha(sem,current,grupos);}catch(e){toast.error(e instanceof Error?e.message:"Não foi possível exportar o PDF.");}finally{setExporting(false);}}}>{exporting?"Gerando PDF...":"Exportar PDF"}</Button><Button variant="outline" disabled={!grupos.length||!!positionEditor} onClick={()=>{const positioningPlan:Plano=plan??{planId:"SEM_PLANO",type:"special",tc:0,offset:0};const gs=grupos.map(g=>({...g,...positioningPlan.groups?.find(x=>x.id===g.id),nome:g.nome??g.name??g.phase??""}));setPositionEditor({signal:sem,plan:positioningPlan,groups:gs});onEditing(true);}}>Posicionar fases</Button><Button variant="outline" onClick={()=>{const original=grupos.map(g=>({...g,id:String(g.id??""),nome:g.nome??g.name??g.phase??""}));setGroupEditor({signal:sem,original,groups:structuredClone(original)});onEditing(true);}}>Identificar fases</Button><Button onClick={()=>toggleEdit(true)}>Editar programação</Button></div>
       <div className="flex flex-wrap gap-2">{([["planos","Planos"],["agenda","Agendamento semanal"],["grupos","Grupos"]] as const).map(([v,t])=><Button key={v} variant={tab===v?"default":"outline"} onClick={()=>setTab(v)}>{t}</Button>)}</div>
       <div className="rounded-xl border bg-card p-4 space-y-4">
         {tab==="planos"?<>{plans.length===0?<p>Nenhum plano cadastrado neste semáforo.</p>:<><div className="flex flex-wrap gap-2">{plans.map(p=><Button key={p.planId} variant={p===plan?"default":"outline"} className={p===plan?"bg-[#2f3b4c] text-white ring-2 ring-orange-400 ring-offset-2":""} onClick={()=>setPlanId(String(p.planId))}>{titulo(p)}</Button>)}</div>{plan&&<><h3 className="font-semibold text-lg">{titulo(plan)}</h3>{plan.type!=="special"&&<div className="flex gap-6 text-sm"><span>Tempo de ciclo: <b>{plan.tc??120}s</b></span><span>Defasagem: <b>{plan.offset??0}s</b></span></div>}<Diagrama plan={plan} grupos={grupos}/></>}</>}</>:tab==="agenda"?<AgendaSemanal agenda={current?.agendamento??{}} plans={plans}/>:<ul className="space-y-2">{grupos.map((g,i)=><li key={i} className="border-b py-2"><b>{g.id}</b> — {g.nome??g.name??g.phase??"Sem nome"}</li>)}</ul>}
       </div>
       <div className="rounded-xl border bg-card p-4 space-y-2"><h3 className="font-semibold">Observações e última atualização</h3><p className="whitespace-pre-wrap text-sm">{current?.observacoes||"Sem observações."}</p><p className="text-sm text-muted-foreground">{current?.ultima_atualizacao?.toDate?.().toLocaleString("pt-BR")??"Sem data de atualização"}{current?.usuario_edicao?" · "+current.usuario_edicao:""}</p>{current?.motivo_edicao&&<p className="text-sm">Motivo: {current.motivo_edicao}</p>}</div>
     </>}
+    {groupEditor&&<Dialog open onOpenChange={v=>{if(!v)closeGroups();}}><DialogContent className="max-h-[90vh] overflow-y-auto"><DialogTitle>IDENTIFICAR FASES — {groupEditor.signal.id}</DialogTitle><DialogDescription>{groupEditor.signal.endereco} — cadastro compartilhado com o Acervo.</DialogDescription><form className="space-y-3" onSubmit={e=>{e.preventDefault();void saveGroups();}}><GroupFields groups={groupEditor.groups} originalGroups={groupEditor.original} busy={savingGroups} existing onChange={groups=>setGroupEditor(old=>old?{...old,groups}:null)}/><div className="flex gap-2"><Button type="submit" disabled={savingGroups}>{savingGroups?"Salvando...":"Salvar"}</Button><Button type="button" variant="outline" disabled={savingGroups} onClick={closeGroups}>Cancelar</Button></div></form></DialogContent></Dialog>}
     {positionEditor&&<Dialog open onOpenChange={v=>{if(!v)closePositions();}}><DialogContent className="w-[96vw] max-w-[1100px] max-h-[92vh] overflow-y-auto"><DialogTitle>POSICIONAR FASES — {positionEditor.signal.id}</DialogTitle><DialogDescription>Editor compartilhado com o Simulador. As posições salvas serão usadas também no PDF. Os tempos oficiais dos planos não serão alterados.</DialogDescription><MapaMovimentos signal={positionEditor.signal} plan={positionEditor.plan} groups={positionEditor.groups} elapsed={0} offset={positionEditor.plan.offset??0} directSave onSaved={savePositions}/><Button variant="outline" disabled={savingPositions} onClick={closePositions}>Fechar editor</Button></DialogContent></Dialog>}
   </section>;
 }
