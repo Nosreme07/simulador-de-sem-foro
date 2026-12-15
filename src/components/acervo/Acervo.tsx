@@ -23,7 +23,7 @@ function coordinate(v:string, max:number) {
   return String(n);
 }
 const field="w-full rounded-md border bg-background px-3 py-2";
-export function Acervo({canDelete=false}:{canDelete?:boolean}) {
+export function Acervo({canDelete=false,canManage=false}:{canDelete?:boolean;canManage?:boolean}) {
   const [signals,setSignals]=useState<Signal[]>([]);
   const [areas,setAreas]=useState<Area[]>([]);
   const [ready,setReady]=useState(false);
@@ -52,11 +52,12 @@ export function Acervo({canDelete=false}:{canDelete?:boolean}) {
   const visible=signals.filter(s=>(!area||s.subarea===area)&&(!controller||s.tipo_controlador===controller)&&[s.id,s.endereco,s.bairro,s.subarea].join(" ").toLowerCase().includes(search.toLowerCase()));
   function change<K extends keyof Signal>(k:K,v:Signal[K]){setDraft(d=>d?{...d,[k]:v}:null);}
   function openDraft(signal:Signal){
+    if(!canManage)return;
     setOriginalGroups(signal.key?structuredClone(signal.grupos):[]);
     setDraft({...signal,grupos:structuredClone(signal.grupos)});
   }
   async function save(e:FormEvent){
-    e.preventDefault(); if(!draft||busy)return;
+    e.preventDefault(); if(!canManage||!draft||busy)return;
     const d=draft;
     setBusy(true);
     try {
@@ -93,7 +94,7 @@ export function Acervo({canDelete=false}:{canDelete?:boolean}) {
     }catch(e){toast.error(e instanceof Error?e.message:"Não foi possível salvar.");}finally{setBusy(false);}
   }
   async function deleteSignal(){
-    if(!deleteTarget||busy||!canDelete||deleteText.trim()!==deleteTarget.id)return;
+    if(!canManage||!deleteTarget||busy||!canDelete||deleteText.trim()!==deleteTarget.id)return;
     const target=deleteTarget;
     setBusy(true);
     try{
@@ -106,7 +107,7 @@ export function Acervo({canDelete=false}:{canDelete?:boolean}) {
         const current=await tx.get(ref);
         const programming=await tx.get(prog);
         const u=profile.data();
-        if(!u||String(u["status"]??"ATIVO").toUpperCase()!=="ATIVO"||!["admin","administrador","desenvolvedor","operador"].includes(String(u["perfil"]).trim().toLowerCase()))throw new Error("Perfil sem autorização para excluir semáforos.");
+        if(!u||String(u["status"]??"ATIVO").toUpperCase()!=="ATIVO"||!["admin","administrador"].includes(String(u["perfil"]).trim().toLowerCase()))throw new Error("Perfil sem autorização para excluir semáforos.");
         if(!current.exists())throw new Error("Semáforo não encontrado.");
         if(String(current.data()["id"]??target.key)!==target.id||String(current.data()["endereco"]??"")!==target.endereco)throw new Error("O cadastro mudou. Reabra os detalhes antes de excluir.");
         tx.delete(ref);
@@ -118,7 +119,7 @@ export function Acervo({canDelete=false}:{canDelete?:boolean}) {
     finally{setBusy(false);}
   }
   async function createArea(e:FormEvent){
-    e.preventDefault();if(busy||areaName===null)return;
+    e.preventDefault();if(!canManage||busy||areaName===null)return;
     const nome=normalize(areaName);
     if(!nome||nome===none||areas.some(a=>normalize(a.nome)===nome)){toast.error("Nome inválido ou já cadastrado.");return;}
     setBusy(true);
@@ -131,7 +132,7 @@ export function Acervo({canDelete=false}:{canDelete?:boolean}) {
   }
   return <section className="space-y-4">
     <div className="grid grid-cols-2 gap-3"><div className="rounded-xl border bg-card p-4"><p className="text-sm text-muted-foreground">Semáforos</p><strong className="text-2xl">{ready?signals.length:"—"}</strong></div><div className="rounded-xl border bg-card p-4"><p className="text-sm text-muted-foreground">Subáreas</p><strong className="text-2xl">{areasReady?areas.length:"—"}</strong></div></div>
-    <div className="flex flex-wrap gap-2"><Button variant={tab==="signals"?"default":"outline"} onClick={()=>{setTab("signals");setSearch("");}}>Semáforos</Button><Button variant={tab==="areas"?"default":"outline"} onClick={()=>{setTab("areas");setSearch("");}}>Subáreas</Button><Button variant={tab==="map"?"default":"outline"} onClick={()=>{setTab("map");setSearch("");setController("");}}>Mapa</Button><div className="flex-1"/><Button disabled={!ready||!areasReady} onClick={()=>{if(tab==="areas"){setAreaFromDraft(false);setAreaName("");}else openDraft(blank());}}>{tab==="areas"?"+ Nova subárea":"+ Novo semáforo"}</Button></div>
+    <div className="flex flex-wrap gap-2"><Button variant={tab==="signals"?"default":"outline"} onClick={()=>{setTab("signals");setSearch("");}}>Semáforos</Button><Button variant={tab==="areas"?"default":"outline"} onClick={()=>{setTab("areas");setSearch("");}}>Subáreas</Button><Button variant={tab==="map"?"default":"outline"} onClick={()=>{setTab("map");setSearch("");setController("");}}>Mapa</Button><div className="flex-1"/>{canManage&&<Button disabled={!ready||!areasReady} onClick={()=>{if(tab==="areas"){setAreaFromDraft(false);setAreaName("");}else openDraft(blank());}}>{tab==="areas"?"+ Nova subárea":"+ Novo semáforo"}</Button>}</div>
     {error&&<p role="alert" className="text-red-700">{error}</p>}
     {!areasReady&&<p className="text-sm">Subáreas ainda não disponíveis. Confira a conexão e as permissões.</p>}
     <div className="rounded-xl border bg-card p-4 space-y-3">
@@ -141,7 +142,7 @@ export function Acervo({canDelete=false}:{canDelete?:boolean}) {
       {tab==="map"?<MapaSemaforos signals={visible} onSelect={setDetail}/>:<div className="overflow-x-auto"><table className="w-full text-sm text-left"><thead><tr>{["Semáforo","Endereço","Bairro","Subárea","Controlador","Ações"].map(h=><th key={h} className="p-2 border-b">{h}</th>)}</tr></thead><tbody>{visible.map(s=><tr key={s.key} className="border-b"><td className="p-2 font-semibold">{s.id}</td><td className="p-2">{s.endereco}</td><td className="p-2">{s.bairro}</td><td className="p-2">{s.subarea}</td><td className="p-2">{s.tipo_controlador}</td><td className="p-2"><Button size="sm" variant="outline" onClick={()=>setDetail(s)}>Detalhes</Button></td></tr>)}</tbody></table></div>}<p className="text-sm">{ready?visible.length+" registro(s)":"Carregando..."}</p>
     </>:<div className="space-y-2">{areas.filter(a=>a.nome.toLowerCase().includes(search.toLowerCase())).map(a=><div key={a.key} className="flex items-center justify-between gap-3 border rounded-lg p-3"><div><strong>{a.nome}</strong><p className="text-sm text-muted-foreground">{signals.filter(s=>s.subarea===a.nome).length} semáforo(s)</p></div><Button variant="outline" onClick={()=>{setArea(a.nome);setController("");setSearch("");setTab("signals");}}>Ver semáforos</Button></div>)}</div>}
     </div>
-    <Dialog open={!!detail&&!draft&&!deleteTarget} onOpenChange={v=>{if(!v&&!busy)setDetail(null);}}><DialogContent className="max-h-[90vh] overflow-y-auto"><DialogTitle>Semáforo {detail?.id}</DialogTitle><DialogDescription>Detalhes do cruzamento</DialogDescription>{detail&&<div className="space-y-2 text-sm"><p><b>Endereço:</b> {detail.endereco}</p><p><b>Bairro:</b> {detail.bairro}</p><p><b>Subárea:</b> {detail.subarea}</p><p><b>Controlador:</b> {detail.tipo_controlador}</p><p><b>Coordenadas:</b> {detail.latitude}, {detail.longitude}</p><div className="space-y-1"><p className="font-bold">Grupos ({detail.grupos.length}):</p>{detail.grupos.length?<ul className="space-y-1 rounded-md border bg-background/50 p-2">{detail.grupos.map((g,i)=><li key={g.id+"-"+i} className="flex items-start gap-2"><span className="shrink-0 font-semibold text-primary">{g.id}</span><span>— {g.nome}</span></li>)}</ul>:<p className="text-muted-foreground">Não cadastrados</p>}</div>{detail.latitude&&detail.longitude&&Number.isFinite(Number(detail.latitude))&&Number.isFinite(Number(detail.longitude))&&<a className="underline block" target="_blank" rel="noreferrer" href={"https://www.openstreetmap.org/?mlat="+encodeURIComponent(detail.latitude)+"&mlon="+encodeURIComponent(detail.longitude)+"#map=18/"+encodeURIComponent(detail.latitude)+"/"+encodeURIComponent(detail.longitude)}>Ver localização no mapa</a>}<div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3"><Button disabled={!areasReady||busy} onClick={()=>openDraft(detail)}>Editar cadastro</Button>{canDelete&&<Button variant="destructive" disabled={busy} onClick={()=>{setDeleteText("");setDeleteTarget(detail);}}>Excluir semáforo</Button>}</div></div>}</DialogContent></Dialog>
+    <Dialog open={!!detail&&!draft&&!deleteTarget} onOpenChange={v=>{if(!v&&!busy)setDetail(null);}}><DialogContent className="max-h-[90vh] overflow-y-auto"><DialogTitle>Semáforo {detail?.id}</DialogTitle><DialogDescription>Detalhes do cruzamento</DialogDescription>{detail&&<div className="space-y-2 text-sm"><p><b>Endereço:</b> {detail.endereco}</p><p><b>Bairro:</b> {detail.bairro}</p><p><b>Subárea:</b> {detail.subarea}</p><p><b>Controlador:</b> {detail.tipo_controlador}</p><p><b>Coordenadas:</b> {detail.latitude}, {detail.longitude}</p><div className="space-y-1"><p className="font-bold">Grupos ({detail.grupos.length}):</p>{detail.grupos.length?<ul className="space-y-1 rounded-md border bg-background/50 p-2">{detail.grupos.map((g,i)=><li key={g.id+"-"+i} className="flex items-start gap-2"><span className="shrink-0 font-semibold text-primary">{g.id}</span><span>— {g.nome}</span></li>)}</ul>:<p className="text-muted-foreground">Não cadastrados</p>}</div>{detail.latitude&&detail.longitude&&Number.isFinite(Number(detail.latitude))&&Number.isFinite(Number(detail.longitude))&&<a className="underline block" target="_blank" rel="noreferrer" href={"https://www.openstreetmap.org/?mlat="+encodeURIComponent(detail.latitude)+"&mlon="+encodeURIComponent(detail.longitude)+"#map=18/"+encodeURIComponent(detail.latitude)+"/"+encodeURIComponent(detail.longitude)}>Ver localização no mapa</a>}<div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">{canManage&&<Button disabled={!areasReady||busy} onClick={()=>openDraft(detail)}>Editar cadastro</Button>}{canManage&&canDelete&&<Button variant="destructive" disabled={busy} onClick={()=>{setDeleteText("");setDeleteTarget(detail);}}>Excluir semáforo</Button>}</div></div>}</DialogContent></Dialog>
     <Dialog open={!!deleteTarget} onOpenChange={v=>{if(!v&&!busy){setDeleteTarget(null);setDeleteText("");}}}><DialogContent><DialogTitle className="text-red-700">Excluir semáforo {deleteTarget?.id}?</DialogTitle><DialogDescription>Esta ação é definitiva e afeta também o aplicativo Flutter, pois ambos usam o mesmo Firebase.</DialogDescription>{deleteTarget&&<div className="space-y-3"><p className="text-sm font-semibold">{deleteTarget.endereco}</p><p className="text-sm">Serão excluídos o cadastro, os grupos, as configurações visuais contidas no cadastro e a programação correspondente, incluindo planos e agendamentos. A subárea não será excluída.</p><label className="block text-sm">Digite o número <strong>{deleteTarget.id}</strong> para confirmar<input className={field} value={deleteText} disabled={busy} autoComplete="off" onChange={e=>setDeleteText(e.target.value.toUpperCase())}/></label><div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={busy} onClick={()=>{setDeleteTarget(null);setDeleteText("");}}>Cancelar</Button><Button variant="destructive" disabled={busy||deleteText.trim()!==deleteTarget.id} onClick={deleteSignal}>{busy?"Excluindo...":"Excluir definitivamente"}</Button></div></div>}</DialogContent></Dialog>
     <Dialog open={!!draft&&areaName===null} onOpenChange={v=>{if(!v&&!busy&&areaName===null)setDraft(null);}}><DialogContent className="max-h-[90vh] overflow-y-auto"><DialogTitle>{draft?.key?"Editar semáforo":"Novo semáforo"}</DialogTitle><DialogDescription>Campos compatíveis com o aplicativo Flutter.</DialogDescription>{draft&&<form onSubmit={save} className="space-y-3">{([["id","Número"],["endereco","Endereço"],["bairro","Bairro"],["tipo_controlador","Controlador"],["latitude","Latitude (com sinal)"],["longitude","Longitude (com sinal)"]] as const).map(([k,label])=><label key={k} className="block text-sm">{label}<input className={field} value={draft[k]} disabled={busy||(k==="id"&&!!draft.key)} onChange={e=>change(k,e.target.value.toUpperCase())} required={["id","endereco","tipo_controlador"].includes(k)} list={k==="tipo_controlador"?"controladores":undefined}/></label>)}<datalist id="controladores">{controllers.map(c=><option key={c} value={c}/>)}</datalist><div className="flex flex-wrap items-end gap-2"><label className="flex-1 min-w-40 text-sm">Subárea<select className={field} value={draft.subarea} disabled={busy} onChange={e=>change("subarea",e.target.value)}>{names.map(n=><option key={n}>{n}</option>)}</select></label><Button type="button" variant="outline" disabled={busy} onClick={()=>{setAreaFromDraft(true);setAreaName("");}}>+ Nova subárea</Button></div><GroupFields key={draft.key||"novo"} groups={draft.grupos} originalGroups={originalGroups} busy={busy} existing={!!draft.key} onChange={v=>change("grupos",v)}/><Button type="submit" disabled={busy}>{busy?"Salvando...":"Salvar"}</Button></form>}</DialogContent></Dialog>
     <Dialog open={areaName!==null} onOpenChange={v=>{if(!v&&!busy){setAreaName(null);setAreaFromDraft(false);}}}><DialogContent><DialogTitle>Nova subárea</DialogTitle><DialogDescription>Cadastre o nome da subárea.</DialogDescription><form className="space-y-3" onSubmit={createArea}><label className="block">Nome<input className={field} required disabled={busy} value={areaName??""} onChange={e=>setAreaName(e.target.value.toUpperCase())}/></label><Button disabled={busy} type="submit">Salvar</Button></form></DialogContent></Dialog>

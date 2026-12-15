@@ -13,9 +13,11 @@ service cloud.firestore {
         && profile().get('status', 'ATIVO') in ['ATIVO', 'ativo', 'Ativo']
         && profile().get('perfil', '') in ['ADMIN','admin','Admin','ADMINISTRADOR','administrador','Administrador','DESENVOLVEDOR','desenvolvedor','Desenvolvedor','OPERADOR','operador','Operador'];
     }
+    function canManageData() {
+      return active() && profile().get('perfil', '') in ['ADMIN','admin','Admin','ADMINISTRADOR','administrador','Administrador'];
+    }
     function administrator() {
-      return active()
-        && profile().get('perfil', '') in ['ADMIN','admin','Admin','ADMINISTRADOR','administrador','Administrador','DESENVOLVEDOR','desenvolvedor','Desenvolvedor']
+      return canManageData()
         && request.auth.token.get('manageUsers', false) == true;
     }
     match /usuarios/{uid} {
@@ -24,13 +26,16 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
     match /semaforos/{id} {
-      allow read, create, update, delete: if active();
+      allow read: if active();
+      allow create, update, delete: if canManageData();
     }
     match /programacao/{id} {
-      allow read, create, update, delete: if active();
+      allow read: if active();
+      allow create, update, delete: if canManageData();
     }
     match /subareas/{id} {
-      allow read, create, update, delete: if active();
+      allow read: if active();
+      allow create, update, delete: if canManageData();
     }
     match /{document=**} {
       allow read, write: if false;

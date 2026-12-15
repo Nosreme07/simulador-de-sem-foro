@@ -10,7 +10,7 @@ exports.manageOperator=onCall({region:"us-central1",maxInstances:5},async reques
  if(!actor||actor.token.manageUsers!==true)throw new HttpsError("permission-denied","Acesso administrativo não provisionado.");
  const [account,profile]=await Promise.all([auth.getUser(actor.uid),db.doc("usuarios/"+actor.uid).get()]);
  const v=profile.data();
- if(account.disabled||account.customClaims?.manageUsers!==true||!v||String(v.status??"ATIVO").toUpperCase()!=="ATIVO"||!["ADMIN","ADMINISTRADOR","DESENVOLVEDOR"].includes(String(v.perfil).trim().toUpperCase()))throw new HttpsError("permission-denied","Administrador não autorizado.");
+ if(account.disabled||account.customClaims?.manageUsers!==true||!v||String(v.status??"ATIVO").toUpperCase()!=="ATIVO"||!["ADMIN","ADMINISTRADOR"].includes(String(v.perfil).trim().toUpperCase()))throw new HttpsError("permission-denied","Administrador não autorizado.");
  let d;try{d=validate(request.data,actor.uid);}catch(e){throw new HttpsError("invalid-argument",e.message);}
  if(d.action==="create"){
   let created;
