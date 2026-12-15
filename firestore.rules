@@ -1,0 +1,39 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function hasProfile() {
+      return signedIn() && exists(/databases/$(database)/documents/usuarios/$(request.auth.uid));
+    }
+    function profile() {
+      return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data;
+    }
+    function active() {
+      return hasProfile()
+        && profile().get('status', 'ATIVO') in ['ATIVO', 'ativo', 'Ativo']
+        && profile().get('perfil', '') in ['ADMIN','admin','Admin','ADMINISTRADOR','administrador','Administrador','DESENVOLVEDOR','desenvolvedor','Desenvolvedor','OPERADOR','operador','Operador'];
+    }
+    function administrator() {
+      return active()
+        && profile().get('perfil', '') in ['ADMIN','admin','Admin','ADMINISTRADOR','administrador','Administrador','DESENVOLVEDOR','desenvolvedor','Desenvolvedor']
+        && request.auth.token.get('manageUsers', false) == true;
+    }
+    match /usuarios/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || administrator());
+      allow list: if administrator();
+      allow create, update, delete: if false;
+    }
+    match /semaforos/{id} {
+      allow read, create, update, delete: if active();
+    }
+    match /programacao/{id} {
+      allow read, create, update, delete: if active();
+    }
+    match /subareas/{id} {
+      allow read, create, update, delete: if active();
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
