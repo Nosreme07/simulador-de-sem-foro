@@ -16,8 +16,9 @@ exports.manageOperator=onCall({region:"us-central1",maxInstances:5},async reques
   let created;
   try{
    created=await auth.createUser({email:d.email,password:d.password,displayName:d.nome,disabled:true});
-   await db.doc("usuarios/"+created.uid).create({nome:d.nome,email:d.email,perfil:"OPERADOR",status:"ATIVO",criadoEm:FieldValue.serverTimestamp()});
-   await auth.updateUser(created.uid,{disabled:false});
+   await db.doc("usuarios/"+created.uid).create({nome:d.nome,email:d.email,perfil:d.perfil,status:d.status,criadoEm:FieldValue.serverTimestamp()});
+   if(d.perfil==="ADMIN")await auth.setCustomUserClaims(created.uid,{manageUsers:true});
+   if(d.status==="ATIVO")await auth.updateUser(created.uid,{disabled:false});
    return {ok:true};
   }catch(e){if(created){await db.doc("usuarios/"+created.uid).delete().catch(()=>{});await auth.deleteUser(created.uid).catch(()=>{});}throw new HttpsError("failed-precondition",e.code==="auth/email-already-exists"?"E-mail já cadastrado.":"Não foi possível concluir o cadastro. Confira o Firebase antes de repetir.");}
  }
