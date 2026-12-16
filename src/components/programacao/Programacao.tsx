@@ -55,12 +55,13 @@ export function Diagrama({plan,grupos}:{plan:Plano;grupos:Grupo[]}){
     <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-sm text-center"><thead><tr>{["Grupo","Estágio","Início","Verde","VM piscante","Amarelo","V. geral"].map(x=><th className="p-2 border-b text-center" key={x}>{x}</th>)}</tr></thead><tbody>{rows.map((g,i)=>{const t=tempos(g,tc);return <tr key={i} className="border-b">{[nomeGrupo(g,grupos),g.stage??1,t.start,t.verde,t.piscante,t.amarelo,t.geral].map((v,j)=><td key={j} className={"p-2 "+(j===0?"text-left":"text-center")}><span className={"inline-flex min-w-10 rounded px-2 py-1 font-medium tabular-nums "+(j===0?"justify-start text-left ":"justify-center ")+cellColors[j]}>{v}</span></td>)}</tr>})}</tbody></table></div>
   </div>;
 }
-export function Programacao({onEditing,canManage=false}:{onEditing:(value:boolean)=>void;canManage?:boolean}){
+export type OfficialAction="positions"|"groups"|"program";
+export function Programacao({onEditing,canManage=false,embedded}:{onEditing:(value:boolean)=>void;canManage?:boolean;embedded?:{key:string;planId:string;action:OfficialAction;onClose:()=>void}}){
   const [editing,setEditing]=useState(false);
   const [exporting,setExporting]=useState(false);
   const [groupEditor,setGroupEditor]=useState<{signal:Semaforo;original:Group[];groups:Group[]}|null>(null);
   const [savingGroups,setSavingGroups]=useState(false);
-  function closeGroups(){if(!savingGroups){setGroupEditor(null);onEditing(false);}}
+  function closeGroups(){if(!savingGroups){setGroupEditor(null);onEditing(false);embedded?.onClose();}}
   async function saveGroups(){
    if(!canManage)return;
    if(!groupEditor||savingGroups)return;
@@ -85,7 +86,7 @@ export function Programacao({onEditing,canManage=false}:{onEditing:(value:boolea
   }
   const [positionEditor,setPositionEditor]=useState<{signal:Semaforo;plan:Plano;groups:Grupo[]}|null>(null);
   const [savingPositions,setSavingPositions]=useState(false);
-  function closePositions(){if(!savingPositions&&window.confirm("Fechar editor? Ajustes ainda não salvos serão descartados.")){setPositionEditor(null);onEditing(false);}}
+  function closePositions(){if(!savingPositions&&window.confirm("Fechar editor? Ajustes ainda não salvos serão descartados.")){setPositionEditor(null);onEditing(false);embedded?.onClose();}}
   async function savePositions(visual:VisualConfig,center:{latitude:string;longitude:string}){
     if(!canManage)throw Error("Acesso somente para consulta.");
     if(!positionEditor)throw Error("EDITOR FECHADO.");
@@ -97,17 +98,17 @@ export function Programacao({onEditing,canManage=false}:{onEditing:(value:boolea
       setPositionEditor(old=>old?{...old,signal:{...old.signal,visual,...center}}:null);
     }finally{setSavingPositions(false);}
   }
-  function toggleEdit(value:boolean){if(value&&!canManage)return;setEditing(value);onEditing(value);}
+  function toggleEdit(value:boolean){if(value&&!canManage)return;setEditing(value);onEditing(value);if(!value)embedded?.onClose();}
   const [sems,setSems]=useState<Semaforo[]>([]);
   const [search,setSearch]=useState("");
   const [area,setArea]=useState("");
-  const [selected,setSelected]=useState("");
+  const [selected,setSelected]=useState(embedded?.key??"");
   const [loaded,setLoaded]=useState("");
   const [data,setData]=useState<Dados|null>(null);
   const [error,setError]=useState("");
   const [listError,setListError]=useState("");
   const [ready,setReady]=useState(false);
-  const [planId,setPlanId]=useState("");
+  const [planId,setPlanId]=useState(embedded?.planId??"");
   const [tab,setTab]=useState<"planos"|"agenda"|"grupos">("planos");
   useEffect(()=>onSnapshot(collection(firebaseClient().db,"semaforos"),snap=>{
     setSems(snap.docs.map(d=>{const v=d.data();return {key:d.id,id:String(v["id"]??d.id),endereco:String(v["endereco"]??""),subarea:String(v["subarea"]??"SEM SUBÁREA"),grupos:Array.isArray(v["grupos"])?v["grupos"]:[],latitude:String(v["latitude"]??v["lat"]??v["Latitude"]??""),longitude:String(v["longitude"]??v["lng"]??v["Longitude"]??""),visual:v["posicoesVisuais"]??{},legacy:Object.fromEntries(Object.entries(v).filter(([k])=>k.startsWith("posicoesVisuais_")))};}).sort((a,b)=>a.id.localeCompare(b.id,"pt-BR",{numeric:true})));setListError("");setReady(true);
@@ -121,25 +122,36 @@ export function Programacao({onEditing,canManage=false}:{onEditing:(value:boolea
   const plans=Array.isArray(current?.planos)?ordenarPlanos(current.planos): [];
   const plan=plans.find(p=>String(p.planId)===planId)??plans[0];
   const grupos=sem?.grupos.length?sem.grupos:current?.grupos??[];
+  function openPositions(){if(!canManage||!sem||!grupos.length)return;const positioningPlan:Plano=plan??{planId:"SEM_PLANO",type:"special",tc:0,offset:0};const gs=grupos.map(g=>({...g,...positioningPlan.groups?.find(x=>x.id===g.id),nome:g.nome??g.name??g.phase??""}));setPositionEditor({signal:sem,plan:positioningPlan,groups:gs});onEditing(true);}
+  function openGroups(){if(!canManage||!sem)return;const original=grupos.map(g=>({...g,id:String(g.id??""),nome:g.nome??g.name??g.phase??""}));setGroupEditor({signal:sem,original,groups:structuredClone(original)});onEditing(true);}
+  const [openedEmbedded,setOpenedEmbedded]=useState(false);
+  useEffect(()=>{
+    if(!embedded||openedEmbedded||!canManage||!sem||loaded!==selected||error)return;
+    setOpenedEmbedded(true);
+    if(embedded.action==="positions"){if(!grupos.length){toast.error("Cadastre os grupos primeiro.");embedded.onClose();return;}openPositions();}
+    else if(embedded.action==="groups")openGroups();
+    else toggleEdit(true);
+  },[embedded,openedEmbedded,canManage,sem,loaded,selected,error]);
   const filtered=sems.filter(s=>(!area||s.subarea===area)&&[s.id,s.endereco,s.subarea].join(" ").toLowerCase().includes(search.toLowerCase()));
   return <section className="space-y-4">
-    <div className="rounded-xl border bg-card p-4 space-y-3">
+    {!embedded&&<div className="rounded-xl border bg-card p-4 space-y-3">
       <div className="flex flex-wrap justify-between gap-2"><h3 className="font-semibold">Selecionar semáforo</h3><span className="text-xs rounded bg-orange-100 text-orange-900 px-2 py-1">{editing?"Modo de edição":"Consulta"}</span></div>
       {listError&&<p role="alert" className="text-red-700">{listError}</p>}
       <div className="grid gap-3 md:grid-cols-2"><input className={field} aria-label="Pesquisar semáforo" placeholder="Número ou endereço" value={search} onChange={e=>setSearch(e.target.value)}/><select className={field} aria-label="Subárea" value={area} onChange={e=>setArea(e.target.value)}><option value="">Todas as subáreas</option>{Array.from(new Set(sems.map(s=>s.subarea))).sort().map(s=><option key={s}>{s}</option>)}</select></div>
       <select className={field} aria-label="Semáforo" disabled={editing||!!positionEditor||!!groupEditor} value={selected} onChange={e=>{setSelected(e.target.value);setPlanId("");setLoaded("");setData(null);setError("");}}><option value="">{ready?"Selecione um semáforo":"Carregando..."}</option>{sem&&!filtered.some(s=>s.key===sem.key)&&<option value={sem.key}>{sem.id} — {sem.endereco}</option>}{filtered.map(s=><option key={s.key} value={s.key}>{s.id} — {s.endereco}</option>)}</select>
       {sem&&<p className="text-sm text-muted-foreground">{sem.subarea} · {grupos.length} grupo(s) · {plans.length} plano(s)</p>}
-    </div>
+    </div>}
     {selected&&loaded!==selected&&<p>Carregando programação...</p>}
     {selected&&loaded===selected&&error&&<p role="alert" className="text-red-700">{error}</p>}
-    {sem&&loaded===selected&&!error&&editing?<EditorProgramacao key={selected} semaforo={sem} initial={current} grupos={grupos} onClose={()=>toggleEdit(false)} diagram={p=><Diagrama plan={p} grupos={grupos}/>} />:sem&&loaded===selected&&!error&&<>
-      <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={!current||exporting} onClick={async()=>{if(!sem||!current)return;setExporting(true);try{await exportarFicha(sem,current,grupos);}catch(e){toast.error(e instanceof Error?e.message:"Não foi possível exportar o PDF.");}finally{setExporting(false);}}}>{exporting?"Gerando PDF...":"Exportar PDF"}</Button>{canManage&&<><Button variant="outline" disabled={!grupos.length||!!positionEditor} onClick={()=>{const positioningPlan:Plano=plan??{planId:"SEM_PLANO",type:"special",tc:0,offset:0};const gs=grupos.map(g=>({...g,...positioningPlan.groups?.find(x=>x.id===g.id),nome:g.nome??g.name??g.phase??""}));setPositionEditor({signal:sem,plan:positioningPlan,groups:gs});onEditing(true);}}>Posicionar fases</Button><Button variant="outline" onClick={()=>{const original=grupos.map(g=>({...g,id:String(g.id??""),nome:g.nome??g.name??g.phase??""}));setGroupEditor({signal:sem,original,groups:structuredClone(original)});onEditing(true);}}>Identificar fases</Button><Button onClick={()=>toggleEdit(true)}>Editar programação</Button></>}</div>
+    {sem&&loaded===selected&&!error&&editing?(embedded?<Dialog open onOpenChange={v=>{if(!v&&window.confirm("Descartar edição não salva?"))toggleEdit(false);}}><DialogContent className="w-[98vw] max-w-[1800px] max-h-[96dvh] overflow-y-auto"><DialogTitle>EDITAR PROGRAMAÇÃO — {sem.id}</DialogTitle><DialogDescription>{sem.endereco}</DialogDescription><EditorProgramacao key={selected} semaforo={sem} initial={current} grupos={grupos} onClose={()=>toggleEdit(false)} diagram={p=><Diagrama plan={p} grupos={grupos}/>} /></DialogContent></Dialog>:<EditorProgramacao key={selected} semaforo={sem} initial={current} grupos={grupos} onClose={()=>toggleEdit(false)} diagram={p=><Diagrama plan={p} grupos={grupos}/>} />):!embedded&&sem&&loaded===selected&&!error&&<>
+      <div className="flex flex-wrap justify-end gap-2"><Button variant="outline" disabled={!current||exporting} onClick={async()=>{if(!sem||!current)return;setExporting(true);try{await exportarFicha(sem,current,grupos);}catch(e){toast.error(e instanceof Error?e.message:"Não foi possível exportar o PDF.");}finally{setExporting(false);}}}>{exporting?"Gerando PDF...":"Exportar PDF"}</Button>{canManage&&<><Button variant="outline" disabled={!grupos.length||!!positionEditor} onClick={()=>{openPositions();}}>Posicionar fases</Button><Button variant="outline" onClick={()=>{openGroups();}}>Identificar fases</Button><Button onClick={()=>toggleEdit(true)}>Editar programação</Button></>}</div>
       <div className="flex flex-wrap gap-2">{([["planos","Planos"],["agenda","Agendamento semanal"],["grupos","Grupos"]] as const).map(([v,t])=><Button key={v} variant={tab===v?"default":"outline"} onClick={()=>setTab(v)}>{t}</Button>)}</div>
       <div className="rounded-xl border bg-card p-4 space-y-4">
         {tab==="planos"?<>{plans.length===0?<p>Nenhum plano cadastrado neste semáforo.</p>:<><div className="flex flex-wrap gap-2">{plans.map(p=><Button key={p.planId} variant={p===plan?"default":"outline"} className={p===plan?"bg-[#2f3b4c] text-white ring-2 ring-orange-400 ring-offset-2":""} onClick={()=>setPlanId(String(p.planId))}>{titulo(p)}</Button>)}</div>{plan&&<><h3 className="font-semibold text-lg">{titulo(plan)}</h3>{plan.type!=="special"&&<div className="flex gap-6 text-sm"><span>Tempo de ciclo: <b>{plan.tc??120}s</b></span><span>Defasagem: <b>{plan.offset??0}s</b></span></div>}<Diagrama plan={plan} grupos={grupos}/></>}</>}</>:tab==="agenda"?<AgendaSemanal agenda={current?.agendamento??{}} plans={plans}/>:<ul className="space-y-2">{grupos.map((g,i)=><li key={i} className="border-b py-2"><b>{g.id}</b> — {g.nome??g.name??g.phase??"Sem nome"}</li>)}</ul>}
       </div>
       <div className="rounded-xl border bg-card p-4 space-y-2"><h3 className="font-semibold">Observações e última atualização</h3><p className="whitespace-pre-wrap text-sm">{current?.observacoes||"Sem observações."}</p><p className="text-sm text-muted-foreground">{current?.ultima_atualizacao?.toDate?.().toLocaleString("pt-BR")??"Sem data de atualização"}{current?.usuario_edicao?" · "+current.usuario_edicao:""}</p>{current?.motivo_edicao&&<p className="text-sm">Motivo: {current.motivo_edicao}</p>}</div>
     </>}
+    {embedded&&!openedEmbedded&&(error||listError||!canManage||ready&&!sem)&&<div className="rounded border p-3"><p>{error||listError||"Semáforo indisponível."}</p><Button onClick={embedded.onClose}>Fechar</Button></div>}
     {groupEditor&&<Dialog open onOpenChange={v=>{if(!v)closeGroups();}}><DialogContent className="max-h-[90vh] overflow-y-auto"><DialogTitle>IDENTIFICAR FASES — {groupEditor.signal.id}</DialogTitle><DialogDescription>{groupEditor.signal.endereco} — cadastro compartilhado com o Acervo.</DialogDescription><form className="space-y-3" onSubmit={e=>{e.preventDefault();void saveGroups();}}><GroupFields groups={groupEditor.groups} originalGroups={groupEditor.original} busy={savingGroups} existing onChange={groups=>setGroupEditor(old=>old?{...old,groups}:null)}/><div className="flex gap-2"><Button type="submit" disabled={savingGroups}>{savingGroups?"Salvando...":"Salvar"}</Button><Button type="button" variant="outline" disabled={savingGroups} onClick={closeGroups}>Cancelar</Button></div></form></DialogContent></Dialog>}
     {positionEditor&&<Dialog open onOpenChange={v=>{if(!v)closePositions();}}><DialogContent className="w-[98vw] max-w-[1800px] max-h-[96dvh] overflow-y-auto p-4"><DialogTitle>POSICIONAR FASES — {positionEditor.signal.id}</DialogTitle><DialogDescription>Editor compartilhado com o Simulador. As posições salvas serão usadas também no PDF. Os tempos oficiais dos planos não serão alterados.</DialogDescription><MapaMovimentos signal={positionEditor.signal} plan={positionEditor.plan} groups={positionEditor.groups} elapsed={0} offset={positionEditor.plan.offset??0} directSave onSaved={savePositions}/><Button variant="outline" disabled={savingPositions} onClick={closePositions}>Fechar editor</Button></DialogContent></Dialog>}
   </section>;
