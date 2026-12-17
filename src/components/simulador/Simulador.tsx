@@ -11,7 +11,7 @@ import {MapaMovimentos,type VisualConfig} from "./MapaMovimentos";
 import {MapaRede} from "./MapaRede";
 import {NetworkDiagram} from "./NetworkDiagram";
 import {Programacao,type OfficialAction} from "../programacao/Programacao";
-import {keyPlan,isSpecial,validCycle,normalizeOffset,type Signal,type NetworkSignal} from "./network";
+import {keyPlan,isSpecial,validCycle,normalizeOffset,resolveNetworkPlan,type Signal,type NetworkSignal} from "./network";
 import type {Plano,Grupo} from "../programacao/model";
 function groupColor(phase:Estado,t:number){
  const on=Math.floor(t)%2===0;
@@ -61,7 +61,7 @@ export function Simulador({canManage=false}:{canManage?:boolean}={}){
  useEffect(()=>onSnapshot(collection(firebaseClient().db,"semaforos"),snap=>{setSignals(snap.docs.map(d=>{const v=d.data();return {key:d.id,id:String(v["id"]??d.id),endereco:String(v["endereco"]??""),subarea:String(v["subarea"]??"SEM SUBÁREA"),grupos:Array.isArray(v["grupos"])?v["grupos"]:[],latitude:String(v["latitude"]??v["lat"]??v["Latitude"]??""),longitude:String(v["longitude"]??v["lng"]??v["Longitude"]??""),visual:v["posicoesVisuais"]??{},legacy:Object.fromEntries(Object.entries(v).filter(([k])=>k.startsWith("posicoesVisuais_"))) as Record<string,VisualConfig>};}).sort((a,b)=>a.id.localeCompare(b.id,"pt-BR",{numeric:true})));setReady(true);},()=>{setReady(false);setError("NÃO FOI POSSÍVEL CONSULTAR O ACERVO.");}),[]);
  useEffect(()=>{if(!running)return;let frame=0,last=performance.now();const tick=(now:number)=>{clock.current+=(now-last)*speed/1000;last=now;setElapsed(Math.floor(clock.current));frame=requestAnimationFrame(tick);};frame=requestAnimationFrame(tick);return()=>cancelAnimationFrame(frame);},[running,speed]);
  function openOfficial(key:string,plan:string,action:OfficialAction){if((!canManage&&action!=="history")||busy||savingVisual||!key)return;if(action!=="history"&&drafts[key]){setError("SALVE OU DESCARTE OS AJUSTES VISUAIS DESTE SEMÁFORO ANTES DA EDIÇÃO OFICIAL.");return;}if((action!=="history"||canManage)&&items.some(i=>i.signal.key===key)&&!window.confirm("Ao fechar a edição oficial, os tempos e a defasagem temporários deste semáforo serão recarregados. Continuar?"))return;setRunning(false);setError("");setOfficial({key,planId:plan,action});}
- async function closeOfficial(){const target=official;setOfficial(null);if(!target||(!canManage&&target.action==="history"))return;const item=items.find(i=>i.signal.key===target.key);if(!item)return;setBusy(true);try{const db=firebaseClient().db;const [sem,prog]=await Promise.all([getDoc(doc(db,"semaforos",target.key)),getDoc(doc(db,"programacao",target.key))]);if(!sem.exists())throw Error("SEMÁFORO NÃO ENCONTRADO.");const v=sem.data(),d=prog.data();const raw=(Array.isArray(d?.["planos"])?d["planos"] as Plano[]:[]).find(p=>keyPlan(p.planId)===item.plan.planId);if(!raw||(!isSpecial(raw)&&!validCycle(raw))){setItems(old=>old.filter(i=>i.signal.key!==target.key));setNotice("PLANO REMOVIDO OU INVÁLIDO. SEMÁFORO RETIRADO DA SIMULAÇÃO.");return;}const signal={...item.signal,grupos:Array.isArray(v["grupos"])?v["grupos"]:[],visual:v["posicoesVisuais"]??{},legacy:Object.fromEntries(Object.entries(v).filter(([k])=>k.startsWith("posicoesVisuais_"))) as Record<string,VisualConfig>,latitude:String(v["latitude"]??v["lat"]??v["Latitude"]??""),longitude:String(v["longitude"]??v["lng"]??v["Longitude"]??"")};const plan={...raw,planId:keyPlan(raw.planId)};const globals:Grupo[]=signal.grupos.length?signal.grupos:d?.["grupos"]??[];const groups=(isSpecial(plan)?globals:plan.groups??[]).map(g=>({...g,nome:globals.find(x=>x.id===g.id)?.nome??g.nome??g.name??g.phase??""}));setSignals(old=>old.map(x=>x.key===target.key?{...x,...signal}:x));setItems(old=>old.map(i=>i.signal.key===target.key?{signal,plan,groups,offset:validCycle(plan)?normalizeOffset(plan.offset??0,plan.tc??0):0}:i));setNotice("PROGRAMAÇÃO OFICIAL RECARREGADA.");}catch(e){setItems(old=>old.filter(i=>i.signal.key!==target.key));setError("NÃO FOI POSSÍVEL ATUALIZAR O SEMÁFORO. CARREGUE-O NOVAMENTE.");}finally{setBusy(false);}}
+ async function closeOfficial(){const target=official;setOfficial(null);if(!target||(!canManage&&target.action==="history"))return;const item=items.find(i=>i.signal.key===target.key);if(!item)return;setBusy(true);try{const db=firebaseClient().db;const [sem,prog]=await Promise.all([getDoc(doc(db,"semaforos",target.key)),getDoc(doc(db,"programacao",target.key))]);if(!sem.exists())throw Error("SEMÁFORO NÃO ENCONTRADO.");const v=sem.data(),d=prog.data();const raw=resolveNetworkPlan(Array.isArray(d?.["planos"])?d["planos"] as Plano[]:[],item.requestedPlanId??item.plan.planId);if(!raw){setItems(old=>old.filter(i=>i.signal.key!==target.key));setNotice("PLANO REMOVIDO OU INVÁLIDO. SEMÁFORO RETIRADO DA SIMULAÇÃO.");return;}const signal={...item.signal,grupos:Array.isArray(v["grupos"])?v["grupos"]:[],visual:v["posicoesVisuais"]??{},legacy:Object.fromEntries(Object.entries(v).filter(([k])=>k.startsWith("posicoesVisuais_"))) as Record<string,VisualConfig>,latitude:String(v["latitude"]??v["lat"]??v["Latitude"]??""),longitude:String(v["longitude"]??v["lng"]??v["Longitude"]??"")};const plan={...raw,planId:keyPlan(raw.planId)};const globals:Grupo[]=signal.grupos.length?signal.grupos:d?.["grupos"]??[];const groups=(isSpecial(plan)?globals:plan.groups??[]).map(g=>({...g,nome:globals.find(x=>x.id===g.id)?.nome??g.nome??g.name??g.phase??""}));setSignals(old=>old.map(x=>x.key===target.key?{...x,...signal}:x));setItems(old=>old.map(i=>i.signal.key===target.key?{...i,signal,plan,groups,offset:!isSpecial(plan)&&validCycle(plan)?normalizeOffset(plan.offset??0,plan.tc??0):0}:i));setNotice("PROGRAMAÇÃO OFICIAL RECARREGADA.");}catch(e){setItems(old=>old.filter(i=>i.signal.key!==target.key));setError("NÃO FOI POSSÍVEL ATUALIZAR O SEMÁFORO. CARREGUE-O NOVAMENTE.");}finally{setBusy(false);}}
  function stop(){setRunning(false);clock.current=0;setElapsed(0);}
  async function load(mode:"replace"|"add"|"all"){
  if(busy||savingVisual)return;
@@ -76,21 +76,22 @@ export function Simulador({canManage=false}:{canManage?:boolean}={}){
  for(let start=0;start<targets.length;start+=20){
  const batch=await Promise.all(targets.slice(start,start+20).map(async signal=>{
  try{const snap=await getDoc(doc(firebaseClient().db,"programacao",signal.key));const v=snap.data();const plans:Plano[]=Array.isArray(v?.["planos"])?v["planos"]:[];
- const raw=plans.find(p=>keyPlan(p.planId)===planId);if(!raw||(!isSpecial(raw)&&!validCycle(raw)))return {signal};
+ const raw=resolveNetworkPlan(plans,planId);if(!raw)return {signal};
  const plan={...raw,planId:keyPlan(raw.planId)};
- const globals:Grupo[]=Array.isArray(v?.["grupos"])?v["grupos"]:signal.grupos;
+ const globals:Grupo[]=signal.grupos.length?signal.grupos:Array.isArray(v?.["grupos"])?v["grupos"]:[];
  const groups=(isSpecial(plan)?globals:plan.groups??[]).map(g=>({...g,nome:globals.find(x=>x.id===g.id)?.nome??g.nome??g.name??g.phase??""}));
  const visual=Object.keys(signal.visual).length?signal.visual:signal.legacy["posicoesVisuais_"+plan.planId]??{};
  for(const [id,v] of Object.entries(visual))if(v["isSimulatedDuplicate"]&&!groups.some(g=>g.id===id))groups.push({id,nome:v["realName"]??id,start:v["start"]??0,verde:v["verde"]??0,vmPiscante:v["vmPiscante"]??0,yellow:v["yellow"]??3});
  if(!groups.length)return {signal};
- return {signal,entry:{signal,plan,groups,offset:validCycle(plan)?normalizeOffset(plan.offset??0,plan.tc??0):0} as NetworkSignal};
+ return {signal,entry:{signal,plan,groups,requestedPlanId:planId,offset:!isSpecial(plan)&&validCycle(plan)?normalizeOffset(plan.offset??0,plan.tc??0):0} as NetworkSignal};
  }catch{return {signal};}
  }));
  for(const b of batch){if("entry" in b&&b.entry)next.push(b.entry);else skipped.push(b.signal.id);}
  }
  if(!next.length){setError("NENHUM SEMÁFORO COM O PLANO SELECIONADO E DADOS VÁLIDOS. A REDE ANTERIOR FOI PRESERVADA.");return;}
  setItems(old=>mode==="add"?[...old,...next]:next);
- if(skipped.length)setNotice(skipped.length+" SEMÁFORO(S) NÃO CARREGADOS (PLANO AUSENTE, INVÁLIDO OU FALHA DE LEITURA): "+skipped.join(", "));
+ const fallback=next.filter(i=>i.plan.planId==="PISCANTE"&&i.requestedPlanId!=="PISCANTE");
+ setNotice([fallback.length?fallback.length+" SEMÁFORO(S) EM MODO PISCANTE POR AUSÊNCIA DO PLANO "+planId+": "+fallback.map(i=>i.signal.id).join(", "):"",skipped.length?skipped.length+" SEMÁFORO(S) NÃO CARREGADOS (PLANO AUSENTE, INVÁLIDO OU FALHA DE LEITURA): "+skipped.join(", "):""].filter(Boolean).join(" | "));
  }finally{setBusy(false);}
  }
  const effective=items.map(i=>{
@@ -105,7 +106,7 @@ export function Simulador({canManage=false}:{canManage?:boolean}={}){
  }
  return {...i,signal,groups};
  });
- const cycles=[...new Set(items.filter(i=>validCycle(i.plan)).map(i=>i.plan.tc??0))];
+ const cycles=[...new Set(items.filter(i=>!isSpecial(i.plan)&&validCycle(i.plan)).map(i=>i.plan.tc??0))];
  const timelineCycle=cycles.length?Math.max(...cycles):0;
  const timelineStart=timelineCycle?Math.floor(elapsed/timelineCycle)*timelineCycle:0;
  const timelinePosition=timelineCycle?elapsed-timelineStart:0;
