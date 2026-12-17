@@ -56,7 +56,7 @@ export function Diagrama({plan,grupos}:{plan:Plano;grupos:Grupo[]}){
   </div>;
 }
 export type OfficialAction="positions"|"groups"|"program";
-export function Programacao({onEditing,canManage=false,embedded}:{onEditing:(value:boolean)=>void;canManage?:boolean;embedded?:{key:string;planId:string;action:OfficialAction;onClose:()=>void}}){
+export function Programacao({onEditing,canManage=false,embedded,initialSignal=""}:{onEditing:(value:boolean)=>void;canManage?:boolean;initialSignal?:string;embedded?:{key:string;planId:string;action:OfficialAction;onClose:()=>void}}){
   const [editing,setEditing]=useState(false);
   const [exporting,setExporting]=useState(false);
   const [groupEditor,setGroupEditor]=useState<{signal:Semaforo;original:Group[];groups:Group[]}|null>(null);
@@ -102,7 +102,7 @@ export function Programacao({onEditing,canManage=false,embedded}:{onEditing:(val
   const [sems,setSems]=useState<Semaforo[]>([]);
   const [search,setSearch]=useState("");
   const [area,setArea]=useState("");
-  const [selected,setSelected]=useState(embedded?.key??"");
+  const [selected,setSelected]=useState(embedded?.key??initialSignal);
   const [loaded,setLoaded]=useState("");
   const [data,setData]=useState<Dados|null>(null);
   const [error,setError]=useState("");
