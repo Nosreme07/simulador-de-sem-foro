@@ -4,7 +4,7 @@ import type {Dados} from "./Programacao";
 import {gerarMapaFicha,type MapSignal} from "./gerarMapaFicha";
 import {toast} from "sonner";
 const colors:Record<FaseDiagrama,string>={verde:"#00a651",amarelo:"#ffc000",vermelho:"#ef4444",geral:"#991b1b",piscante:"#ef4444",apagado:"#64748b"};
-export async function exportarFicha(sem:MapSignal,data:Dados,groups:Grupo[]){
+export async function exportarFicha(sem:MapSignal,data:Dados,groups:Grupo[],options?:{historical?:string}){
  const {jsPDF}=await import("jspdf");
  const pdf=new jsPDF({orientation:"portrait",unit:"mm",format:"a4"});
  const left=12,right=198,width=186,limit=280;
@@ -13,18 +13,18 @@ export async function exportarFicha(sem:MapSignal,data:Dados,groups:Grupo[]){
  const emissao=new Date().toLocaleString("pt-BR");
  const mapaPlano=plans.find(p=>p.type!=="special"&&Number(p.tc)>0);
  let mapa:string|undefined;
- if(mapaPlano){try{mapa=await gerarMapaFicha(sem,mapaPlano,groups);}catch(e){toast.warning("PDF será gerado sem mapa: "+(e instanceof Error?e.message:"falha cartográfica"));}}
+ if(mapaPlano&&!options?.historical){try{mapa=await gerarMapaFicha(sem,mapaPlano,groups);}catch(e){toast.warning("PDF será gerado sem mapa: "+(e instanceof Error?e.message:"falha cartográfica"));}}
  const title=(t:string)=>{pdf.setFont("helvetica","bold");pdf.setFontSize(11);pdf.setTextColor("#243244");pdf.text(t,left,y);y+=6;};
  const paragraph=(t:string)=>{pdf.setFont("helvetica","normal");pdf.setFontSize(9);pdf.setTextColor("#243244");for(const line of pdf.splitTextToSize(t,width) as string[]){ensure(5);pdf.text(line,left,y);y+=4.5;}};
- function header(){pdf.setFont("helvetica","bold");pdf.setFontSize(16);pdf.setTextColor("#243244");pdf.text("Programação Semafórica",left,14);pdf.setFontSize(9);pdf.setFont("helvetica","normal");pdf.text("Simulador Semafórico - "+emissao,left,20);pdf.setDrawColor("#aab4bf");pdf.line(left,23,right,23);y=30;}
+ function header(){pdf.setFont("helvetica","bold");pdf.setFontSize(16);pdf.setTextColor("#243244");pdf.text(options?.historical?"Programação Semafórica — Histórico":"Programação Semafórica",left,14);pdf.setFontSize(9);pdf.setFont("helvetica","normal");pdf.text("Simulador Semafórico - "+emissao,left,20);pdf.setDrawColor("#aab4bf");pdf.line(left,23,right,23);y=30;}
  function page(){pdf.addPage();header();}
  function ensure(h:number){if(y+h>limit)page();}
- header();paragraph("Semáforo "+sem.id+" - "+sem.endereco);paragraph("Subárea: "+sem.subarea);
+ header();paragraph("Semáforo "+sem.id+" - "+sem.endereco);paragraph("Subárea: "+sem.subarea);if(options?.historical)paragraph("VERSÃO HISTÓRICA — "+options.historical+" — NÃO REPRESENTA A PROGRAMAÇÃO ATUAL.");
  paragraph("Última Edição: "+(data.ultima_atualizacao?.toDate?.().toLocaleString("pt-BR")??"NÃO INFORMADA")+" / "+(data.usuario_edicao??"NÃO INFORMADO"));
  paragraph("Motivo: "+(data.motivo_edicao||"NÃO INFORMADO"));
  y+=3;ensure(12);title("CONFIGURAÇÃO DE GRUPOS");for(const g of groups)paragraph(String(g.id)+" — "+(g.nome??g.name??g.phase??""));
  y+=4;
- if(mapa&&mapaPlano){const imageHeight=width*500/780;ensure(imageHeight+13);title("DISPOSIÇÃO DOS GRUPOS");pdf.addImage(mapa,"PNG",left,y,width,imageHeight);pdf.setDrawColor("#64748b");pdf.setLineWidth(.2);pdf.rect(left,y,width,imageHeight);y+=imageHeight+4;paragraph("Referência: PLANO "+mapaPlano.planId+" — tempo 0s — zoom 19.");}else{ensure(13);title("DISPOSIÇÃO DOS GRUPOS");paragraph("MAPA NÃO DISPONÍVEL.");}
+ if(mapa&&mapaPlano){const imageHeight=width*500/780;ensure(imageHeight+13);title("DISPOSIÇÃO DOS GRUPOS");pdf.addImage(mapa,"PNG",left,y,width,imageHeight);pdf.setDrawColor("#64748b");pdf.setLineWidth(.2);pdf.rect(left,y,width,imageHeight);y+=imageHeight+4;paragraph("Referência: PLANO "+mapaPlano.planId+" — tempo 0s — zoom 19.");}else{ensure(13);title("DISPOSIÇÃO DOS GRUPOS");paragraph(options?.historical?"MAPA OMITIDO: POSIÇÕES HISTÓRICAS NÃO REGISTRADAS.":"MAPA NÃO DISPONÍVEL.");}
  y+=3;ensure(12);title("OBSERVAÇÕES DO PROJETO");paragraph(data.observacoes||"SEM OBSERVAÇÕES.");
  page();title("AGENDAMENTO SEMANAL");
  const days=[["seg","SEG"],["ter","TER"],["qua","QUA"],["qui","QUI"],["sex","SEX"],["sab","SÁB"],["dom","DOM"]];
@@ -111,5 +111,5 @@ export async function exportarFicha(sem:MapSignal,data:Dados,groups:Grupo[]){
  }
  if(!plans.length)paragraph("NENHUM PLANO CADASTRADO.");
  const n=pdf.getNumberOfPages();for(let i=1;i<=n;i++){pdf.setPage(i);pdf.setFontSize(8);pdf.setTextColor("#64748b");pdf.text("Simulador Semafórico - Semáforo "+sem.id+" - "+emissao,left,289);pdf.text(i+" / "+n,right,289,{align:"right"});}
- pdf.save("programacao-semaforo-"+sem.id.replace(/[^a-zA-Z0-9_-]/g,"_")+".pdf");
+ pdf.save("programacao-semaforo-"+sem.id.replace(/[^a-zA-Z0-9_-]/g,"_")+(options?.historical?"-historico":"")+".pdf");
 }

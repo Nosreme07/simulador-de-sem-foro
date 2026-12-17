@@ -33,6 +33,10 @@ service cloud.firestore {
       allow read: if active();
       allow create, update, delete: if canManageData();
     }
+    match /programacao/{id}/historico/{versionId} {
+      allow read: if active();
+      allow create, update, delete: if false;
+    }
     match /subareas/{id} {
       allow read: if active();
       allow create, update, delete: if canManageData();

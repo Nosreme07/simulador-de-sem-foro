@@ -43,3 +43,40 @@ exports.manageOperator=onCall({region:"us-central1",maxInstances:5},async reques
   return {ok:true};
  }catch(e){if(e instanceof HttpsError){await lock.delete();throw e;}throw new HttpsError("failed-precondition","Operação interrompida. Administrador deve revisar Auth, Firestore e o bloqueio antes de repetir.");}
 });
+
+const {onDocumentWrittenWithAuthContext}=require("firebase-functions/v2/firestore");
+const {createHash}=require("node:crypto");
+const {content,restorePayload,canon}=require("./historyPolicy");
+const historyRef=(key)=>db.collection("programacao").doc(key).collection("historico");
+// Immutable snapshots; update time makes repeated deliveries idempotent.
+// Capture before as a baseline and after as the new version, including Flutter writes.
+exports.recordProgrammingHistory=onDocumentWrittenWithAuthContext({document:"programacao/{key}",region:"us-central1",retry:true},async event=>{
+ const key=event.params.key,before=event.data?.before,after=event.data?.after;
+ if(before?.exists&&after?.exists&&canon(content(before.data()))===canon(content(after.data())))return;
+ for(const [snapshot,kind] of [[before,"anterior"],[after,"alteracao"]]){
+ if(!snapshot?.exists||!snapshot.updateTime)continue;
+ const d=snapshot.data(),stamp=snapshot.updateTime;
+ const versionId=createHash("sha256").update(key+":"+stamp.seconds+":"+stamp.nanoseconds).digest("hex");
+ const value={dados:content(d),versaoEm:stamp,registradoEm:FieldValue.serverTimestamp(),tipo:kind,subarea:String(d.subarea??""),usuario:String(d.usuario_edicao??""),motivo:String(d.motivo_edicao??""),actorId:kind==="alteracao"?String(event.authId??""):"",actorType:kind==="alteracao"?String(event.authType??""):""};
+ try{await historyRef(key).doc(versionId).create(value);}catch(e){if(e.code!==6&&e.code!=="already-exists")throw e;}
+ }
+});
+exports.restoreProgrammingHistory=onCall({region:"us-central1",maxInstances:5},async request=>{
+ const actor=request.auth;if(!actor||actor.token.manageUsers!==true)throw new HttpsError("permission-denied","Autorização administrativa não provisionada.");
+ const account=await auth.getUser(actor.uid);
+ if(account.disabled||account.customClaims?.manageUsers!==true)throw new HttpsError("permission-denied","Conta não autorizada.");
+ const {key,versionId,reason,expected}=request.data??{};
+ if(typeof key!=="string"||!key||key.includes("/")||key.length>1500||typeof versionId!=="string"||!/^[a-f0-9]{64}$/.test(versionId)||typeof reason!=="string"||!reason.trim()||reason.length>500||typeof expected!=="string")throw new HttpsError("invalid-argument","Dados de restauração inválidos.");
+ const ref=db.doc("programacao/"+key);
+ await db.runTransaction(async tx=>{
+ const [profile,sem,current,version]=await Promise.all([tx.get(db.doc("usuarios/"+actor.uid)),tx.get(db.doc("semaforos/"+key)),tx.get(ref),tx.get(historyRef(key).doc(versionId))]);
+ const u=profile.data();
+ if(!u||String(u.status??"ATIVO").toUpperCase()!=="ATIVO"||!["ADMIN","ADMINISTRADOR"].includes(String(u.perfil).trim().toUpperCase()))throw new HttpsError("permission-denied","Administrador não autorizado.");
+ if(!sem.exists||!current.exists||!version.exists)throw new HttpsError("not-found","Cadastro ou versão não encontrado.");
+ const actual=current.data();
+ if(canon(content(actual))!==expected)throw new HttpsError("aborted","A programação atual mudou. Reabra o histórico.");
+ let restored;try{restored=restorePayload(version.data().dados,sem.data().grupos??[]);}catch(e){throw new HttpsError("failed-precondition",e.message);}
+ tx.update(ref,{...restored,subarea:String(sem.data().subarea??"SEM SUBÁREA"),ultima_atualizacao:FieldValue.serverTimestamp(),usuario_edicao:String(u.nome??account.email??actor.uid),usuario_edicao_uid:actor.uid,motivo_edicao:"RESTAURAÇÃO: "+reason.trim(),versao_restaurada:versionId});
+ });
+ return {ok:true};
+});
