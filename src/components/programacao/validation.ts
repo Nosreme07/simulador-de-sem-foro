@@ -35,3 +35,13 @@ export function validateProgramming(plans:Plano[],agenda:Record<string,Evento[]>
   }
   return errors;
 }
+
+// Rename only regular plans. Preserve timings, all other metadata and linked schedule entries.
+export function renameRegularPlan(plans:Plano[],agenda:Record<string,Evento[]>,from:string,to:string){
+ const normalize=(id:string)=>/^\d+$/.test(id)?String(Number(id)).padStart(2,"0"):id.toUpperCase();
+ const source=plans.find(p=>String(p.planId)===from);
+ if(!source||source.type==="special"||!/^\d+$/.test(from)||!planOptions.includes(to)||!/^\d+$/.test(to)||plans.some(p=>normalize(String(p.planId))===normalize(to)))throw Error("Selecione uma identificação regular disponível.");
+ const next=plans.map(p=>p===source?{...p,planId:to}:p);
+ const schedule=Object.fromEntries(Object.entries(agenda).map(([day,events])=>[day,events.map(event=>normalize(eventPlan(event.nomePlano))===normalize(from)?{...event,nomePlano:"PLANO "+to}:event)]));
+ return {plans:next,agenda:schedule};
+}

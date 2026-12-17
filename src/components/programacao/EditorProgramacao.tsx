@@ -7,7 +7,7 @@ import { tempos, ordenarPlanos, type Plano, type Grupo } from "./model";
 import type { Dados, Evento } from "./Programacao";
 import { AgendaSemanal, cycleLabel } from "./AgendaSemanal";
 import { ImportarAgendamento } from "./ImportarAgendamento";
-import { validateProgramming, canonical, eventPlan, planOptions } from "./validation";
+import { validateProgramming, canonical, eventPlan, planOptions, renameRegularPlan } from "./validation";
 
 const days=[["seg","Segunda"],["ter","Terça"],["qua","Quarta"],["qui","Quinta"],["sex","Sexta"],["sab","Sábado"],["dom","Domingo"]] as const;
 const field="w-full rounded-md border bg-background px-3 py-2";
@@ -51,6 +51,14 @@ export function EditorProgramacao({semaforo,initial,grupos,onClose,diagram}:Prop
     const next=copy&&plan&&!special(newId)&&plan.type!=="special"?{...structuredClone(plan),planId:newId}:emptyPlan(newId,grupos);
     setPlans(x=>ordenarPlanos([...x,next]));setId(newId);setOpenPlan(newId);setPending([newId]);setNewId("");
   }
+  function rename(){
+    if(!plan||pending.length||!newId)return;
+    try{
+      const next=renameRegularPlan(plans,agenda,id,newId);
+      if(!window.confirm("Renomear o plano "+id+" para "+newId+" e atualizar seus agendamentos?"))return;
+      setPlans(ordenarPlanos(next.plans));setAgenda(next.agenda);setSavedDraft(x=>x.map(v=>v===id?newId:v));setOpenPlan(null);if(eventId===id)setEventId(newId);setId(newId);setNewId("");toast.success("Plano renomeado no rascunho. Confirme e salve para gravar.");
+    }catch(e){toast.error(e instanceof Error?e.message:"Não foi possível renomear.");}
+  }
   function remove(){
     if(!plan)return;
     if(Object.values(agenda).flat().some(e=>eventPlan(e.nomePlano)===id)){toast.error("Remova primeiro os agendamentos que utilizam este plano.");return;}
@@ -81,7 +89,7 @@ export function EditorProgramacao({semaforo,initial,grupos,onClose,diagram}:Prop
         const sem=await tx.get(doc(db,"semaforos",semaforo.key));
         const profile=await tx.get(doc(db,"usuarios",user.uid));
         const u=profile.data();
-        if(!u||String(u["status"]??"ATIVO").toUpperCase()!=="ATIVO"||!["admin","administrador","desenvolvedor","operador"].includes(String(u["perfil"]).toLowerCase()))throw new Error("Perfil sem autorização.");
+        if(!u||String(u["status"]??"ATIVO").toUpperCase()!=="ATIVO"||!["admin","administrador"].includes(String(u["perfil"]).trim().toLowerCase()))throw new Error("Perfil sem autorização.");
         if(!sem.exists()||canonical(sem.data()["grupos"]??[])!==baseGroups)throw new Error("Os grupos do acervo mudaram. Cancele e reabra a edição.");
         if(canonical(current.exists()?current.data():null)!==base)throw new Error("A programação foi alterada por outro usuário. Cancele e reabra para conferir os dados atuais.");
         const payload={semaforo_id:semaforo.key,grupos,planos:ordenarPlanos(plans),agendamento:agenda,observacoes:notes,subarea:String(sem.data()["subarea"]??semaforo.subarea),ultima_atualizacao:serverTimestamp(),motivo_edicao:reason.trim().toUpperCase(),usuario_edicao:String(u["nomeCompleto"]??u["nome"]??user.email??user.uid).toUpperCase(),usuario_edicao_uid:user.uid};
@@ -97,7 +105,7 @@ export function EditorProgramacao({semaforo,initial,grupos,onClose,diagram}:Prop
     <div className="rounded-xl border bg-card p-4 space-y-4">
       <h3 className="font-semibold">Planos semafóricos</h3>
       <div className="flex flex-wrap gap-2">{ordenarPlanos(plans).map(p=><Button key={p.planId} type="button" variant={String(p.planId)===id?"default":"outline"} className={String(p.planId)===id?"bg-[#2f3b4c] text-white ring-2 ring-orange-400 ring-offset-2":""} onClick={()=>selectPlan(String(p.planId))}>{label(p)}{pending.includes(String(p.planId))?" *":""}</Button>)}</div>
-      <div className="flex flex-wrap gap-2"><select className="rounded border bg-background px-3 py-2" aria-label="Novo plano" value={newId} onChange={e=>setNewId(e.target.value)}><option value="">Identificação disponível</option>{options.map(x=><option key={x}>{x}</option>)}</select><Button disabled={!newId||pending.length>0} onClick={()=>add(false)}>Criar plano</Button><Button variant="outline" disabled={!newId||!plan||pending.length>0} onClick={()=>add(true)}>Duplicar plano</Button></div>
+      <div className="flex flex-wrap gap-2"><select className="rounded border bg-background px-3 py-2" aria-label="Novo plano" value={newId} onChange={e=>setNewId(e.target.value)}><option value="">Identificação disponível</option>{options.map(x=><option key={x}>{x}</option>)}</select><Button disabled={!newId||pending.length>0} onClick={()=>add(false)}>Criar plano</Button><Button variant="outline" disabled={!newId||!plan||pending.length>0} onClick={()=>add(true)}>Duplicar plano</Button><Button variant="outline" disabled={!newId||!plan||plan.type==="special"||!/^\d+$/.test(String(plan.planId))||!/^\d+$/.test(newId)||pending.length>0} onClick={rename}>Renomear plano</Button></div>
       {plan&&<><div className="flex flex-wrap items-center justify-between"><div><strong>{label(plan)}</strong>{savedDraft.includes(id)&&<span className="ml-2 text-xs text-green-700">Salvo no rascunho</span>}</div><div className="flex gap-2">{planEditing?<Button className="bg-green-700 text-white hover:bg-green-800" disabled={!planPending} onClick={savePlan}>Salvar plano</Button>:<Button onClick={()=>setOpenPlan(id)}>Editar plano</Button>}{planEditing&&!planPending&&<Button variant="outline" onClick={()=>setOpenPlan(null)}>Cancelar</Button>}<Button variant="destructive" onClick={remove}>Excluir plano</Button></div></div>
         {plan.type!=="special"&&<><div className="grid grid-cols-2 gap-3">{([["tc","Ciclo (s)"],["offset","Defasagem (s)"]] as const).map(([k,t])=><label key={k}>{t}<input className={field} type="number" min={k==="tc"?1:0} max={3600} step={1} disabled={!planEditing} value={Number.isNaN(plan[k])?"":plan[k]??(k==="tc"?120:0)} onChange={e=>patch({[k]:e.target.value===""?NaN:Number(e.target.value)})}/></label>)}</div>
         <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr>{["Grupo","Estágio","Início","Verde","VM piscante","Amarelo","V. geral"].map(h=><th key={h} className="p-2 text-left">{h}</th>)}</tr></thead><tbody>{(plan.groups??[]).map((g,i)=>{const t=tempos(g,plan.tc??120);const fields=[["stage",g.stage??1],["start",t.start],["verde",t.verde],["vmPiscante",t.piscante],["yellow",t.amarelo],["allRed",t.geral]] as const;return <tr key={i}><td className="p-2">{g.id} — {g.name??g.phase}</td>{fields.map(([k,v])=><td key={k} className="p-1"><input aria-label={(g.id??"Grupo")+" "+k} type="number" step={1} min={k==="stage"?1:0} disabled={!planEditing} className={"w-20 border rounded p-2 font-semibold disabled:opacity-80 "+inputColor(k)} value={Number.isFinite(v)?v:""} onChange={e=>patch({groups:(plan.groups??[]).map((x,j)=>j===i?{...x,[k]:e.target.value===""?NaN:Number(e.target.value)}:x)})}/></td>)}</tr>})}</tbody></table></div></>}
