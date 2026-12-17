@@ -30,3 +30,17 @@ export function prepareImport(raw:unknown,plans:Plano[],mapping:Record<string,st
   if(!count)errors.push("O SEMÁFORO DE ORIGEM NÃO POSSUI HORÁRIOS CADASTRADOS.");
   return {agenda,errors,missing:[...missing],count};
 }
+
+// Special modes have no timings. Offer both, but persist only explicitly selected missing modes.
+export function specialImportOptions(plans:Plano[]):Plano[]{
+ const keys=new Set(plans.map(p=>planKey(p.planId)));
+ return [...plans,...["PISCANTE","APAGADO"].filter(k=>!keys.has(k)).map(planId=>({planId,type:"special",tc:0,offset:0,groups:[]}))];
+}
+export function prepareImportWithModes(raw:unknown,plans:Plano[],mapping:Record<string,string>){
+ const choices=specialImportOptions(plans);
+ const existing=new Set(plans.map(p=>planKey(p.planId)));
+ const mapped=prepareImport(raw,choices,mapping);
+ const used=new Set(Object.values(mapped.agenda).flat().map(e=>planKey(e.nomePlano)));
+ const addedModes=choices.filter(p=>!existing.has(planKey(p.planId))&&used.has(planKey(p.planId)));
+ return {...mapped,addedModes};
+}
