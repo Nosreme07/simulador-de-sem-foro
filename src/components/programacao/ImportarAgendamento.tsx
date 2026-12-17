@@ -3,7 +3,7 @@ import { collection, doc, getDocs, getDoc } from "firebase/firestore";
 import { firebaseClient } from "@/integrations/firebase/client";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { AgendaSemanal } from "./AgendaSemanal";
+import { AgendaSemanal, planKey, cycleLabel } from "./AgendaSemanal";
 import { prepareImport } from "./importAgenda";
 import type { Evento } from "./Programacao";
 import type { Plano } from "./model";
@@ -20,6 +20,7 @@ export function ImportarAgendamento({destination,plans,onClose,onImport}:{destin
   const [previewLoading,setPreviewLoading]=useState(false);
   const [listError,setListError]=useState("");
   const [error,setError]=useState("");
+  const [mapping,setMapping]=useState<Record<string,string>>({});
   useEffect(()=>{
     let live=true;
     getDocs(collection(firebaseClient().db,"semaforos")).then(snap=>{
@@ -41,10 +42,15 @@ export function ImportarAgendamento({destination,plans,onClose,onImport}:{destin
   },[selected]);
   const filtered=sources.filter(s=>(!area||s.subarea===area)&&[s.id,s.endereco,s.subarea].join(" ").toUpperCase().includes(search.trim()));
   const source=sources.find(s=>s.key===selected);
-  const prepared=preview?prepareImport(preview.raw,plans):null;
+  const prepared=preview?prepareImport(preview.raw,plans,mapping):null;
   const origin=preview?prepareImport(preview.raw,preview.plans):null;
+  const used=origin?Array.from(new Set(Object.values(origin.agenda).flat().map(e=>planKey(e.nomePlano)))).sort((a,b)=>a.localeCompare(b,"pt-BR",{numeric:true})):[];
+  const destinationKeys=new Set(plans.map(p=>planKey(p.planId)));
+  const choice=(k:string)=>Object.hasOwn(mapping,k)?mapping[k]??"":destinationKeys.has(k)?k:"";
+  const name=(k:string)=>["PISCANTE","APAGADO"].includes(k)?"MODO "+k:"PLANO "+k;
+  const remapped=used.some(k=>choice(k)!==k&&!!choice(k));
   const canImport=!!prepared&&!prepared.errors.length&&!prepared.missing.length&&!previewLoading;
-  function choose(key:string){setSelected(key);setPreview(null);setError("");setPreviewLoading(!!key);}
+  function choose(key:string){setSelected(key);setMapping({});setPreview(null);setError("");setPreviewLoading(!!key);}
   return <Dialog open onOpenChange={v=>{if(!v)onClose();}}>
     <DialogContent className="w-[96vw] max-w-[1200px] max-h-[90vh] overflow-y-auto">
       <DialogTitle>IMPORTAR AGENDAMENTO SEMANAL</DialogTitle>
@@ -58,12 +64,16 @@ export function ImportarAgendamento({destination,plans,onClose,onImport}:{destin
         {prepared&&origin&&<>
           <div className="rounded-md border bg-muted/40 p-3 text-sm"><strong>{prepared.count} HORÁRIO(S) NA ORIGEM</strong><p className="mt-1">A importação substituirá todos os horários do rascunho atual. Os ciclos exibidos após importar serão os dos planos do destino.</p></div>
           {prepared.errors.length>0&&<div role="alert" className="rounded border border-red-200 bg-red-50 p-3 text-sm text-red-800">{prepared.errors.map((e,i)=><p key={i}>{e}</p>)}</div>}
-          {prepared.missing.length>0&&<div role="alert" className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"><strong>PLANOS AUSENTES NO DESTINO: {prepared.missing.join(", ")}</strong><p>Cadastre e configure esses planos no semáforo atual antes de importar. Nenhum plano será criado automaticamente.</p></div>}
+          {prepared.missing.length>0&&<div role="alert" className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"><strong>DEFINA A CORRESPONDÊNCIA: {prepared.missing.join(", ")}</strong><p>Escolha um plano já cadastrado no destino para cada identificação sem correspondência. Nenhum plano será criado automaticamente.</p></div>}
+          <div className="rounded-lg border p-3 space-y-3"><h3 className="font-semibold">CORRESPONDÊNCIA DOS PLANOS — ORIGEM → DESTINO</h3><p className="text-sm text-muted-foreground">Os planos com identificação igual são selecionados inicialmente. Você pode escolher outro plano ou modo existente para qualquer identificação da origem. Todos os dias e horários correspondentes serão convertidos juntos.</p>
+          <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] gap-2 text-xs font-semibold"><span>SEMÁFORO DE ORIGEM</span><span>SEMÁFORO ATUAL</span></div>
+          {used.map(k=><div key={k} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-2 border-t pt-2"><div><strong className="text-sm">{name(k)}</strong><p className="text-xs text-muted-foreground">{cycleLabel(k,preview?.plans??[])} · {Object.values(origin.agenda).flat().filter(e=>planKey(e.nomePlano)===k).length} horário(s)</p></div><select aria-label={"Destino de "+name(k)} className="w-full rounded border bg-background p-2 text-sm" value={choice(k)} onChange={e=>setMapping(old=>({...old,[k]:e.target.value}))}><option value="">SELECIONE UM PLANO</option>{plans.map(p=><option key={p.planId} value={planKey(p.planId)}>{name(planKey(p.planId))} — {cycleLabel(p.planId,plans)}</option>)}</select></div>)}
+          {remapped&&<p className="text-sm text-amber-800 dark:text-amber-300">Atenção: há planos ou modos diferentes da origem. Confira a correspondência e a prévia do destino antes de importar.</p>}</div>
           <AgendaSemanal agenda={origin.agenda} plans={preview?.plans??[]} title="PRÉVIA DO AGENDAMENTO DE ORIGEM"/>
           {canImport&&<AgendaSemanal agenda={prepared.agenda} plans={plans} title="PRÉVIA NO DESTINO — CICLOS LOCAIS"/>}
         </>}
       </div>
-      <div className="flex flex-wrap justify-end gap-2 border-t pt-3"><Button type="button" variant="outline" onClick={onClose}>Cancelar</Button><Button type="button" disabled={!canImport} onClick={()=>{if(prepared&&canImport&&window.confirm("Substituir todos os horários do rascunho atual pelo agendamento selecionado?"))onImport(prepared.agenda);}}>Importar agendamento</Button></div>
+      <div className="flex flex-wrap justify-end gap-2 border-t pt-3"><Button type="button" variant="outline" onClick={onClose}>Cancelar</Button><Button type="button" disabled={!canImport} onClick={()=>{if(prepared&&canImport&&window.confirm("Substituir todos os horários do rascunho atual pelo agendamento selecionado?"+(remapped?" Confira as correspondências: "+used.map(k=>name(k)+" → "+name(choice(k))).join("; "):"")))onImport(prepared.agenda);}}>Importar agendamento</Button></div>
     </DialogContent>
   </Dialog>;
 }
