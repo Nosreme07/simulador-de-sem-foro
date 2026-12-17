@@ -56,3 +56,20 @@ export function editScheduledEvent(agenda:Record<string,Evento[]>,plans:Plano[],
  const prefix=plan.type==="special"||["PISCANTE","APAGADO"].includes(planId)?"MODO ":"PLANO ";
  return {...agenda,[day]:events.map((e,i)=>i===index?{...e,hora:hour,nomePlano:prefix+planId}:e).sort((a,b)=>a.hora.localeCompare(b.hora))};
 }
+
+const weekDays=["seg","ter","qua","qui","sex","sab","dom"] as const;
+const normalizedEventPlan=(value:string)=>{const k=eventPlan(value).toUpperCase();return /^\d+$/.test(k)?String(Number(k)).padStart(2,"0"):k;};
+export function matchingScheduledEvents(agenda:Record<string,Evento[]>,day:string,index:number){
+ const original=agenda[day]?.[index];
+ if(!weekDays.some(d=>d===day)||!Number.isInteger(index)||index<0||!original)throw Error("Horário não encontrado.");
+ return weekDays.flatMap(d=>(agenda[d]??[]).map((event,i)=>({day:d,index:i,event})).filter(({event})=>event.hora===original.hora&&normalizedEventPlan(event.nomePlano)===normalizedEventPlan(original.nomePlano)));
+}
+export function editScheduledPeriod(agenda:Record<string,Evento[]>,plans:Plano[],day:string,index:number,hour:string,planId:string,selectedDays?:string[]){
+ const matches=matchingScheduledEvents(agenda,day,index).filter(m=>!selectedDays||selectedDays.includes(m.day));
+ if(!matches.length)throw Error("Selecione pelo menos um dia.");
+ if(new Set(matches.map(m=>m.day)).size!==matches.length)throw Error("Existem agendamentos duplicados. Corrija-os individualmente.");
+ let next=agenda;
+ const names={seg:"segunda",ter:"terça",qua:"quarta",qui:"quinta",sex:"sexta",sab:"sábado",dom:"domingo"};
+ for(const m of matches){try{next=editScheduledEvent(next,plans,m.day,m.index,hour,planId);}catch(e){throw Error(names[m.day].toUpperCase()+": "+(e instanceof Error?e.message:"Horário inválido."));}}
+ return next;
+}
