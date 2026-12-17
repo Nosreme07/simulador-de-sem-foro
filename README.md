@@ -1,24 +1,9 @@
-# Simulador de Semáforo
+# Simulador Semafórico
 
-Quero uma tela de login Simples
+Aplicativo React/Vite com Firebase Authentication e Firestore. O projeto utiliza o Firebase simulador-ae376 compartilhado com o aplicativo Flutter.
 
-This project was built with [Lovable](https://lovable.dev).
+## Desenvolvimento
+`bun install`, `bun run dev`, `bun run build`, `bun run test`.
 
-## Build with Lovable
-
-Continue developing this project in the [Lovable editor](https://lovable.dev/projects/00f5d032-6ad1-4bc6-a24a-2a1cc0d052e8).
-
-- **Ship faster**: describe what you want to build and Lovable handles the code.
-- **Stay in sync**: every change made in Lovable is committed straight to this repository.
-- **Full ownership**: this code is yours. Push to `main` on GitHub and your changes sync back into Lovable, ready for your next prompt.
-
-## Development
-
-Prefer working locally? You need Node.js and npm — [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating).
-
-```sh
-git clone <this-repository-url>
-cd <repository-name>
-npm i
-npm run dev
-```
+## Publicação
+A compilação estática é gerada em dist. O workflow manual Publicar site no Firebase Hosting exige a credencial de implantação no secret FIREBASE_SERVICE_ACCOUNT_SIMULADOR_AE376. Execute pelo GitHub Actions, sem instalar ferramentas no computador. A publicação é exclusivamente Hosting: não altera regras nem funções.

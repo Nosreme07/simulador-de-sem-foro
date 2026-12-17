@@ -1,38 +1,29 @@
 name: CI - Build e testes
-
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
   validar:
-    name: Compilar e testar
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Configurar Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Configurar Bun
-        uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --no-frozen-lockfile
+      - run: bun run build
+      - run: bun run test
+      - uses: actions/upload-artifact@v4
         with:
-          bun-version: latest
-      - name: Instalar dependencias
-        id: install
-        run: bun install --no-frozen-lockfile
-      - name: Compilar projeto
-        run: bun run build
-      - name: Executar testes automatizados
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: bun run test
+          name: simulador-web
+          path: dist
+          retention-days: 7
