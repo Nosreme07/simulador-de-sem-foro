@@ -45,3 +45,14 @@ export function renameRegularPlan(plans:Plano[],agenda:Record<string,Evento[]>,f
  const schedule=Object.fromEntries(Object.entries(agenda).map(([day,events])=>[day,events.map(event=>normalize(eventPlan(event.nomePlano))===normalize(from)?{...event,nomePlano:"PLANO "+to}:event)]));
  return {plans:next,agenda:schedule};
 }
+
+export function editScheduledEvent(agenda:Record<string,Evento[]>,plans:Plano[],day:string,index:number,hour:string,planId:string){
+ const events=agenda[day],original=events?.[index];
+ if(!["seg","ter","qua","qui","sex","sab","dom"].includes(day)||!Number.isInteger(index)||index<0||!original)throw Error("Horário não encontrado.");
+ if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(hour))throw Error("Informe um horário válido.");
+ const plan=plans.find(p=>String(p.planId)===planId);
+ if(!plan)throw Error("Selecione um plano cadastrado.");
+ if(events.some((e,i)=>i!==index&&e.hora===hour))throw Error("Já existe um plano neste horário neste dia.");
+ const prefix=plan.type==="special"||["PISCANTE","APAGADO"].includes(planId)?"MODO ":"PLANO ";
+ return {...agenda,[day]:events.map((e,i)=>i===index?{...e,hora:hour,nomePlano:prefix+planId}:e).sort((a,b)=>a.hora.localeCompare(b.hora))};
+}

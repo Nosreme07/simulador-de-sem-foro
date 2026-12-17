@@ -2,12 +2,13 @@ import { useState, type ReactNode } from "react";
 import { doc, runTransaction, serverTimestamp } from "firebase/firestore";
 import { firebaseClient } from "@/integrations/firebase/client";
 import { Button } from "@/components/ui/button";
+import {Dialog,DialogContent,DialogTitle,DialogDescription} from "@/components/ui/dialog";
 import { toast } from "sonner";
 import { tempos, ordenarPlanos, type Plano, type Grupo } from "./model";
 import type { Dados, Evento } from "./Programacao";
-import { AgendaSemanal, cycleLabel } from "./AgendaSemanal";
+import { AgendaSemanal, cycleLabel, planKey } from "./AgendaSemanal";
 import { ImportarAgendamento } from "./ImportarAgendamento";
-import { validateProgramming, canonical, eventPlan, planOptions, renameRegularPlan } from "./validation";
+import { validateProgramming, canonical, eventPlan, planOptions, renameRegularPlan, editScheduledEvent } from "./validation";
 
 const days=[["seg","Segunda"],["ter","Terça"],["qua","Quarta"],["qui","Quinta"],["sex","Sexta"],["sab","Sábado"],["dom","Domingo"]] as const;
 const field="w-full rounded-md border bg-background px-3 py-2";
@@ -30,6 +31,8 @@ export function EditorProgramacao({semaforo,initial,grupos,onClose,diagram}:Prop
   const [hour,setHour]=useState("06:00");
   const [eventId,setEventId]=useState("");
   const [importOpen,setImportOpen]=useState(false);
+  const [eventEdit,setEventEdit]=useState<{day:string;index:number;hour:string;planId:string}|null>(null);
+  const [eventError,setEventError]=useState("");
   const [reason,setReason]=useState("");
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
@@ -72,6 +75,8 @@ export function EditorProgramacao({semaforo,initial,grupos,onClose,diagram}:Prop
     if(keys.some(k=>(agenda[k]??[]).some(e=>e.hora===hour))){toast.error("Já existe um plano neste horário em pelo menos um dia selecionado.");return;}
     setAgenda(a=>{const n={...a};for(const k of keys)n[k]=[...(a[k]??[]),{hora:hour,nomePlano:label(p)}].sort((x,y)=>x.hora.localeCompare(y.hora));return n;});
   }
+  function openEventEdit(day:string,index:number){const event=agenda[day]?.[index];if(!event||busy)return;setEventError("");setEventEdit({day,index,hour:event.hora,planId:String(plans.find(p=>planKey(p.planId)===planKey(event.nomePlano))?.planId??"")});}
+  function saveEventEdit(){if(!eventEdit||busy)return;try{setAgenda(editScheduledEvent(agenda,plans,eventEdit.day,eventEdit.index,eventEdit.hour,eventEdit.planId));setEventEdit(null);setEventError("");toast.success("Horário atualizado no rascunho.");}catch(e){setEventError(e instanceof Error?e.message:"Não foi possível editar o horário.");}}
   async function save(){
     if(busy)return;
     if(pending.length){setError("Salve o plano em edição antes de confirmar a programação.");return;}
@@ -114,11 +119,12 @@ export function EditorProgramacao({semaforo,initial,grupos,onClose,diagram}:Prop
     </div>
     <div className="rounded-xl border bg-card p-4 space-y-3"><h3 className="font-semibold">Agendamento semanal</h3>
       <div className="flex flex-wrap gap-2"><select aria-label="Dia" className="border rounded p-2 bg-background" value={day} onChange={e=>setDay(e.target.value)}>{days.map(([k,n])=><option key={k} value={k}>{n}</option>)}<option value="uteis">Seg a Sex</option><option value="seg_sab">Seg a Sáb</option><option value="fim">Sáb e Dom</option><option value="todos">Todos os dias</option></select><input aria-label="Horário" type="time" className="border rounded p-2" value={hour} onChange={e=>setHour(e.target.value)}/><select aria-label="Plano do agendamento" className="border rounded p-2 bg-background" value={eventId} onChange={e=>setEventId(e.target.value)}><option value="">Selecionar plano</option>{ordenarPlanos(plans).map(p=><option key={p.planId} value={p.planId}>{label(p).toUpperCase()} — {cycleLabel(label(p),plans)}</option>)}</select><Button onClick={addEvent}>Adicionar horário</Button></div>
-      <AgendaSemanal agenda={agenda} plans={plans} onRemove={(day,index)=>setAgenda(a=>({...a,[day]:(a[day]??[]).filter((_,j)=>j!==index)}))}/>
+      <AgendaSemanal agenda={agenda} plans={plans} onEdit={openEventEdit} onRemove={(day,index)=>setAgenda(a=>({...a,[day]:(a[day]??[]).filter((_,j)=>j!==index)}))}/>
       <Button type="button" variant="outline" onClick={()=>setImportOpen(true)}>Importar agendamento</Button>
     </div>
     <div className="rounded-xl border bg-card p-4 space-y-3"><label className="block">Observações<textarea className={field} rows={3} value={notes} onChange={e=>setNotes(e.target.value.toUpperCase())}/></label><label className="block">Motivo da edição (obrigatório)<textarea className={field} rows={2} value={reason} onChange={e=>setReason(e.target.value.toUpperCase())}/></label>{error&&<p role="alert" className="text-red-700 whitespace-pre-wrap text-sm">{error}</p>}<div className="flex gap-2"><Button onClick={save}>{busy?"Salvando...":"Confirmar e salvar"}</Button><Button variant="outline" onClick={()=>{if(window.confirm("Descartar o rascunho?"))onClose();}}>Cancelar edição</Button></div></div>
     </fieldset>
+    {eventEdit&&<Dialog open onOpenChange={open=>{if(!open)setEventEdit(null);}}><DialogContent><DialogTitle>EDITAR HORÁRIO — {days.find(d=>d[0]===eventEdit.day)?.[1]?.toUpperCase()}</DialogTitle><DialogDescription>Somente este horário será alterado no rascunho. Os demais dias permanecem iguais.</DialogDescription><form className="space-y-3" onSubmit={e=>{e.preventDefault();saveEventEdit();}}><label className="block text-sm">Horário<input type="time" required className={field} value={eventEdit.hour} onChange={e=>setEventEdit(old=>old?{...old,hour:e.target.value}:null)}/></label><label className="block text-sm">Plano<select required className={field} value={eventEdit.planId} onChange={e=>setEventEdit(old=>old?{...old,planId:e.target.value}:null)}><option value="">Selecione um plano</option>{ordenarPlanos(plans).map(p=><option key={p.planId} value={p.planId}>{label(p)} — {cycleLabel(label(p),plans)}</option>)}</select></label>{eventError&&<p role="alert" className="text-sm text-red-700">{eventError}</p>}<div className="flex gap-2"><Button type="submit">Salvar horário</Button><Button type="button" variant="outline" onClick={()=>setEventEdit(null)}>Cancelar</Button></div></form></DialogContent></Dialog>}
     {importOpen&&<ImportarAgendamento destination={semaforo.key} plans={plans} onClose={()=>setImportOpen(false)} onImport={next=>{setAgenda(next);setImportOpen(false);toast.success("Agendamento importado para o rascunho. Confirme e salve a programação para gravar.");}}/>}
   </section>;
 }

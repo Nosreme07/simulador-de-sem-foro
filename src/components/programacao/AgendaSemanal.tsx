@@ -32,7 +32,7 @@ export function cycleLabel(value:string,plans:Plano[]){
   if(p.type==="special")return "SEM CICLO";
   return typeof p.tc==="number"&&Number.isFinite(p.tc)&&p.tc>0?"TC: "+p.tc+"s":"TC NÃO INFORMADO";
 }
-export function AgendaSemanal({agenda,plans,onRemove,title}:{agenda:Record<string,Evento[]>;plans:Plano[];onRemove?:(day:string,index:number)=>void;title?:string}){
+export function AgendaSemanal({agenda,plans,onRemove,onEdit,title}:{agenda:Record<string,Evento[]>;plans:Plano[];onRemove?:(day:string,index:number)=>void;onEdit?:(day:string,index:number)=>void;title?:string}){
   return <section className="space-y-3">
     <h3 className="text-center text-base font-semibold">{title??(onRemove?"PROGRAMAÇÃO SEMANAL — RASCUNHO":"PROGRAMAÇÃO SEMANAL ATIVA")}</h3>
     <div className="overflow-x-auto pb-2">
@@ -45,7 +45,7 @@ export function AgendaSemanal({agenda,plans,onRemove,title}:{agenda:Record<strin
               const [bg,border,fg]=planColor(e.nomePlano);
               const k=planKey(e.nomePlano);
               return <article key={index} className="rounded-md border p-2 shadow-sm" style={{backgroundColor:bg,borderColor:border,color:fg}}>
-                <div className="flex items-center justify-between gap-1"><time className="text-sm font-bold tabular-nums text-slate-900">{e.hora}</time>{onRemove&&<button type="button" className="rounded px-1 text-base leading-none hover:bg-black/10 focus-visible:outline" aria-label={"REMOVER "+e.hora+" "+name} title="REMOVER HORÁRIO" onClick={()=>onRemove(key,index)}>×</button>}</div>
+                <div className="flex items-center justify-between gap-1"><time className="text-sm font-bold tabular-nums text-slate-900">{e.hora}</time><div className="flex items-center gap-1">{onEdit&&<button type="button" className="rounded px-1 hover:bg-black/10 focus-visible:outline" aria-label={"EDITAR "+e.hora+" "+name} title="EDITAR HORÁRIO" onClick={()=>onEdit(key,index)}>✎</button>}{onRemove&&<button type="button" className="rounded px-1 text-base leading-none hover:bg-black/10 focus-visible:outline" aria-label={"REMOVER "+e.hora+" "+name} title="REMOVER HORÁRIO" onClick={()=>onRemove(key,index)}>×</button>}</div></div>
                 <div className="mt-2 text-center text-xs font-bold break-words">{k==="PISCANTE"||k==="APAGADO"?"MODO "+k:"PLANO "+k}</div>
                 <div className="mt-1 text-center text-xs font-semibold">{cycleLabel(e.nomePlano,plans)}</div>
               </article>;
