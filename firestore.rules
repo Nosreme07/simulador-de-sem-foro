@@ -21,8 +21,8 @@ service cloud.firestore {
         && request.auth.token.get('manageUsers', false) == true;
     }
     match /usuarios/{uid} {
-      allow get: if signedIn() && (request.auth.uid == uid || administrator());
-      allow list: if administrator();
+      allow get: if signedIn() && (request.auth.uid == uid || canManageData());
+      allow list: if canManageData();
       allow create, update, delete: if false;
     }
     match /semaforos/{id} {
