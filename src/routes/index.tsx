@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Navigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { signOut } from "firebase/auth";
 import { doc, onSnapshot } from "firebase/firestore";
@@ -40,7 +40,7 @@ function Index() {
 
   async function sair(){if(editing&&!window.confirm("Descartar edição não salva?"))return;try{await signOut(firebaseClient().auth);setEditing(false);setPage("Painel");setProfile(null);setChecked(null);}catch{toast.error("Não foi possível sair.");}}
   if(loading || (uid && checked!==uid)) return <main className="p-8">Carregando acesso...</main>;
-  if(!user) return <main className="p-8"><h1 className="text-2xl font-bold">Simulador Semafórico</h1><Link to="/login" className="mt-4 inline-block underline">Entrar no sistema</Link></main>;
+  if(!user) return <Navigate to="/login" replace />;
   if(!allowed) return <main className="p-8"><h1 className="text-xl font-bold">Acesso não autorizado</h1><p>Verifique seu cadastro com o administrador.</p><Button onClick={sair} className="mt-4">Sair</Button></main>;
   const canManage=["admin","administrador"].includes(profile.perfil);
   const menu=modules.filter(m=>m!=="Usuários" || ["admin","administrador"].includes(profile.perfil));

@@ -57,7 +57,7 @@ function LoginPage() {
     <AuthShell
       title="Entrar"
       subtitle="Use o e-mail e a senha da sua conta."
-      footer="Acesso restrito a usuários autorizados."
+      footer={<div className="space-y-3"><p>Acesso restrito a usuários autorizados.</p><div className="text-foreground"><p className="font-medium">Sistema Desenvolvido por Emerson Fernandes</p><p className="mt-1">(81) 99506-5696</p></div></div>}
     >
       <form onSubmit={handleSubmit} className="space-y-5">
         <div className="space-y-2">
