@@ -234,3 +234,12 @@
 .leaflet-container .leaflet-pane { position: absolute; top: 0; left: 0; }
 .leaflet-container .leaflet-tile { position: absolute; top: 0; left: 0; }
 .leaflet-container canvas.leaflet-tile { width: 256px; height: 256px; }
+
+/* Identidade visual: imagem de fundo discreta, sem modificar a opacidade dos controles. */
+body, .auth-backdrop {
+  background-image: linear-gradient(rgba(248,250,252,.89),rgba(248,250,252,.89)), url("/fundo-semaforico.webp");
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
+}
