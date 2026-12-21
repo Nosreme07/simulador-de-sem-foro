@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useRef,useState,type ReactNode} from "react";
 import type {Map as LMap,LayerGroup,Marker} from "leaflet";
 import {attachBaseMap,type TileStatus} from "./baseMap";
 import {Button} from "@/components/ui/button";
@@ -7,7 +7,7 @@ import {initialVisual,infer,markerHtml,type Movement} from "./MapaMovimentos";
 import {movementColor,zoomFactor,labelHtml} from "./mapVisual";
 import type {NetworkSignal} from "./network";
 const num=(v:unknown,f:number)=>typeof v==="number"&&Number.isFinite(v)?v:f;
-export function MapaRede({items,time,onEdit}:{items:NetworkSignal[];time:number;onEdit:(key:string)=>void}){
+export function MapaRede({items,time,onEdit,controls}:{items:NetworkSignal[];time:number;onEdit:(key:string)=>void;controls?:ReactNode}){
  const host=useRef<HTMLDivElement>(null),map=useRef<LMap|null>(null),layer=useRef<LayerGroup|null>(null);
  const tiles=useRef<ReturnType<typeof attachBaseMap>|null>(null);
  const [tileStatus,setTileStatus]=useState<TileStatus>("loading");
@@ -52,5 +52,5 @@ export function MapaRede({items,time,onEdit}:{items:NetworkSignal[];time:number;
  draw();m.on("zoomend",draw);return()=>{m.off("zoomend",draw);};
  },[lib,geometry,scale]);
  useEffect(()=>{for(const item of items){const pos=initialVisual(item.signal,item.plan,item.groups);for(const g of item.groups){const id=String(g.id??""),v=pos[id]??{},el=refs.current[item.signal.key+"/"+id]?.getElement();if(!el)continue;const color=movementColor(g,item.plan,time,item.offset);el.innerHTML=markerHtml((v["tipo"] as Movement)??infer(g),color,id,num(v["r"],0),false);}}},[lib,geometry,scale,items,time]);
- return <div data-map-expanded={full?"true":undefined} className={full?"fixed inset-0 z-40 bg-background p-4 overflow-auto space-y-2":"space-y-2"}><div className="flex flex-wrap gap-2 items-center"><Button size="sm" variant="outline" onClick={toggleFull}>{full?"Sair da tela cheia":"Tela cheia"}</Button><label className="text-xs flex gap-2 items-center">ESCALA<input type="range" min=".2" max="3" step=".1" value={scale} onChange={e=>setScale(Number(e.target.value))}/></label><span className="text-xs">{points.length}/{items.length} SEMÁFOROS NO MAPA</span></div>{error&&<p role="alert">{error}</p>}<div className="flex items-center gap-2 text-xs"><span role="status">{tileStatus==="loading"?"CARREGANDO RUAS DO MAPA...":tileStatus==="error"?"FALHA NO CARREGAMENTO DAS RUAS. VERIFIQUE A CONEXÃO.":"MAPA CARREGADO"}</span><Button size="sm" variant="outline" onClick={()=>{map.current?.invalidateSize({pan:true});tiles.current?.reload();}}>Recarregar mapa</Button><Button size="sm" variant="outline" disabled={!lib||!points.length} onClick={centralizar} title="Enquadrar todos os semáforos carregados">Centralizar</Button></div><div ref={host} className={"relative isolate overflow-hidden z-0 w-full rounded border "+(full?"h-[calc(100dvh-6rem)]":"h-[560px]")}/></div>;
+ return <div data-map-expanded={full?"true":undefined} className={full?"fixed inset-0 z-40 bg-background p-4 overflow-auto flex flex-col gap-2":"space-y-2"}><div className="flex flex-wrap gap-2 items-center"><Button size="sm" variant="outline" onClick={toggleFull}>{full?"Sair da tela cheia":"Tela cheia"}</Button><label className="text-xs flex gap-2 items-center">ESCALA<input type="range" min=".2" max="3" step=".1" value={scale} onChange={e=>setScale(Number(e.target.value))}/></label><span className="text-xs">{points.length}/{items.length} SEMÁFOROS NO MAPA</span></div>{controls&&<div className="shrink-0">{controls}</div>}{error&&<p role="alert">{error}</p>}<div className="flex items-center gap-2 text-xs"><span role="status">{tileStatus==="loading"?"CARREGANDO RUAS DO MAPA...":tileStatus==="error"?"FALHA NO CARREGAMENTO DAS RUAS. VERIFIQUE A CONEXÃO.":"MAPA CARREGADO"}</span><Button size="sm" variant="outline" onClick={()=>{map.current?.invalidateSize({pan:true});tiles.current?.reload();}}>Recarregar mapa</Button><Button size="sm" variant="outline" disabled={!lib||!points.length} onClick={centralizar} title="Enquadrar todos os semáforos carregados">Centralizar</Button></div><div ref={host} className={"relative isolate overflow-hidden z-0 w-full rounded border "+(full?"flex-1 min-h-[240px]":"h-[560px]")}/></div>;
 }
