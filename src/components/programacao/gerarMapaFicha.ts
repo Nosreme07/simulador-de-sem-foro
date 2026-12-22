@@ -1,4 +1,5 @@
 import {initialVisual,infer,shape,type VisualConfig,type Movement} from "../simulador/MapaMovimentos";
+import {linkedGroups} from "../simulador/editGroups";
 import {movementColor} from "../simulador/mapVisual";
 import type {Grupo,Plano} from "./model";
 export type MapSignal={key:string;id:string;endereco:string;subarea:string;latitude:string;longitude:string;visual:VisualConfig;legacy:Record<string,VisualConfig>};
@@ -21,12 +22,12 @@ export async function gerarMapaFicha(sem:MapSignal,plan:Plano,groups:Grupo[]){
  }
  await Promise.all(jobs);
  const visual=initialVisual(sem,plan,groups);
- const all=[...groups,...Object.entries(visual).filter(([id,v])=>v.isSimulatedDuplicate&&!groups.some(g=>String(g.id)===id)).map(([id,v])=>({id,nome:v.realName??id,start:v.start??0,verde:v.verde??0,vmPiscante:v.vmPiscante??0,yellow:v.yellow??0} as Grupo))];
+ const all=linkedGroups(groups.map(g=>({...g,...plan.groups?.find(x=>x.id===g.id)})),visual);
  const sx=(x:number)=>center.x-x0+(x-120)*factor,sy=(y:number)=>center.y-y0+(y-120)*factor;
  for(const g of all){
  const id=String(g.id??"");if(!id)continue;const v=visual[id]??{},size=40*Math.max(.2,Math.min(5,num(v.scale,1))),r=num(v.r,0);
  const type=(["frente","esquerda","direita","pedestre","ciclista"].includes(String(v.tipo))?v.tipo:infer(g)) as Movement;
- const pg=plan.groups?.find(a=>a.id===g.id)??g;
+ const pg=g;
  const svg='<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 40 40">'+shape(type,movementColor(pg,plan,0,plan.offset??0))+'<text x="20" y="26" text-anchor="middle" font-size="9" font-weight="bold" fill="white" stroke="#172333" stroke-width=".4" paint-order="stroke">'+xml(id)+'</text></svg>';
  const img=await loadImage("data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg));ctx.save();ctx.translate(sx(num(v.x,100)+size/2),sy(num(v.y,100)+size/2));ctx.rotate(r*Math.PI/180);ctx.drawImage(img,-size*factor/2,-size*factor/2,size*factor,size*factor);ctx.restore();
  }

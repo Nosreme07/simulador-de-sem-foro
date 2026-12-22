@@ -5,7 +5,7 @@ import {Button} from "@/components/ui/button";
 import {Dialog,DialogContent,DialogTitle,DialogDescription} from "@/components/ui/dialog";
 import {estadoGrupo,type Estado} from "./engine";
 import {tempos} from "../programacao/model";
-import {validTimes} from "./editGroups";
+import {validTimes,linkedGroups,copySource} from "./editGroups";
 import {canonical} from "../programacao/validation";
 import {MapaMovimentos,type VisualConfig} from "./MapaMovimentos";
 import {MapaRede} from "./MapaRede";
@@ -88,8 +88,6 @@ export function Simulador({canManage=false}:{canManage?:boolean}={}){
  const plan={...raw,planId:keyPlan(raw.planId)};
  const globals:Grupo[]=signal.grupos.length?signal.grupos:Array.isArray(v?.["grupos"])?v["grupos"]:[];
  const groups=(isSpecial(plan)?globals:plan.groups??[]).map(g=>({...g,nome:globals.find(x=>x.id===g.id)?.nome??g.nome??g.name??g.phase??""}));
- const visual=Object.keys(signal.visual).length?signal.visual:signal.legacy["posicoesVisuais_"+plan.planId]??{};
- for(const [id,v] of Object.entries(visual))if(v["isSimulatedDuplicate"]&&!groups.some(g=>g.id===id))groups.push({id,nome:v["realName"]??id,start:v["start"]??0,verde:v["verde"]??0,vmPiscante:v["vmPiscante"]??0,yellow:v["yellow"]??3});
  if(!groups.length)return {signal};
  return {signal,entry:{signal,plan,groups,requestedPlanId:planId,offset:!isSpecial(plan)&&validCycle(plan)?normalizeOffset(plan.offset??0,plan.tc??0):0} as NetworkSignal};
  }catch{return {signal};}
@@ -108,11 +106,7 @@ export function Simulador({canManage=false}:{canManage?:boolean}={}){
  const d=drafts[i.signal.key];
  const signal=d?{...original,visual:d.visual,latitude:d.latitude,longitude:d.longitude}:original;
  const visual=Object.keys(signal.visual).length?signal.visual:signal.legacy["posicoesVisuais_"+i.plan.planId]??{};
- const groups=i.groups.filter(g=>!String(g.id).includes("_C")).map(g=>({...g,nome:visual[String(g.id)]?.realName??g.nome??g.name??g.phase??""}));
- for(const [id,v] of Object.entries(visual))if(v["isSimulatedDuplicate"]) {
- const existing=i.groups.find(g=>g.id===id);
- groups.push({...existing,id,nome:v.realName??id,start:d?v.start??0:existing?.start??v.start??0,verde:d?v.verde??0:existing?.verde??v.verde??0,vmPiscante:d?v.vmPiscante??0:existing?.vmPiscante??v.vmPiscante??0,yellow:d?v.yellow??0:existing?.yellow??v.yellow??0,allRed:existing?.allRed??0});
- }
+ const groups=linkedGroups(i.groups,visual);
  return {...i,signal,groups};
  });
  const cycles=[...new Set(items.filter(i=>!isSpecial(i.plan)&&validCycle(i.plan)).map(i=>i.plan.tc??0))];
@@ -122,8 +116,8 @@ export function Simulador({canManage=false}:{canManage?:boolean}={}){
  const filtered=signals.filter(s=>(!area||s.subarea===area||s.key===selected)&&[s.id,s.endereco,s.subarea].join(" ").toUpperCase().includes(search.trim()));
  const editing=effective.find(i=>i.signal.key===editor);
  function offset(key:string,n:number){setItems(old=>old.map(i=>i.signal.key===key?{...i,offset:n}:i));}
- function editTime(item:NetworkSignal,index:number){setRunning(false);const g=item.groups[index];if(!g)return;const t=tempos(g,item.plan.tc??120);setTimeEdit({key:item.signal.key,index,group:{...g,start:t.start,verde:t.verde,vmPiscante:t.piscante,yellow:t.amarelo,allRed:t.geral}});}
- function applyTime(){if(!timeEdit)return;const item=items.find(i=>i.signal.key===timeEdit.key);if(!item||!validTimes(timeEdit.group,item.plan.tc??0)){setError("TEMPOS INVÁLIDOS OU SUPERIORES AO CICLO.");return;}setItems(old=>old.map(i=>i.signal.key===timeEdit.key?{...i,groups:i.groups.map((g,j)=>j===timeEdit.index?timeEdit.group:g)}:i));if(drafts[timeEdit.key]&&drafts[timeEdit.key]?.visual[String(timeEdit.group.id)]?.isSimulatedDuplicate){const g=timeEdit.group;setDrafts(old=>{const d=old[timeEdit.key];if(!d)return old;return {...old,[timeEdit.key]:{...d,visual:{...d.visual,[String(g.id)]:{...d.visual[String(g.id)],start:g.start,verde:g.verde,vmPiscante:g.vmPiscante,yellow:g.yellow}}}};});}setTimeEdit(null);setError("");}
+ function editTime(item:NetworkSignal,index:number){setRunning(false);const g=item.groups[index];if(!g||isSpecial(item.plan))return;const visual=Object.keys(item.signal.visual).length?item.signal.visual:item.signal.legacy["posicoesVisuais_"+item.plan.planId]??{};const pos=visual[String(g.id)];const id=pos?.isSimulatedDuplicate?copySource(typeof pos.sourceGroupId==="string"?pos.sourceGroupId:String(g.id)):String(g.id);const original=items.find(i=>i.signal.key===item.signal.key);const j=original?.groups.findIndex(x=>String(x.id)===id)??-1;const source=original?.groups[j];if(!source)return;const t=tempos(source,item.plan.tc??120);setTimeEdit({key:item.signal.key,index:j,group:{...source,start:t.start,verde:t.verde,vmPiscante:t.piscante,yellow:t.amarelo,allRed:t.geral}});}
+ function applyTime(){if(!timeEdit)return;const item=items.find(i=>i.signal.key===timeEdit.key);if(!item||!validTimes(timeEdit.group,item.plan.tc??0)){setError("TEMPOS INVÁLIDOS OU SUPERIORES AO CICLO.");return;}setItems(old=>old.map(i=>i.signal.key===timeEdit.key?{...i,groups:i.groups.map((g,j)=>j===timeEdit.index?timeEdit.group:g)}:i));setTimeEdit(null);setError("");}
  function dropDiagram(target:string){if(savingVisual||busy)return;const source=draggedDiagram.current;draggedDiagram.current=null;setDropTarget(null);if(!source||source===target)return;setItems(old=>{const from=old.findIndex(i=>i.signal.key===source),to=old.findIndex(i=>i.signal.key===target);if(from<0||to<0)return old;const next=[...old];const [entry]=next.splice(from,1);if(!entry)return old;next.splice(to,0,entry);return next;});}
  function reorder(key:string,d:number){if(savingVisual||busy)return;setItems(old=>{const i=old.findIndex(x=>x.signal.key===key),j=i+d;if(i<0||j<0||j>=old.length)return old;const next=[...old];const a=next[i],b=next[j];if(!a||!b)return old;[next[i],next[j]]=[b,a];return next;});}
  const controls=<div className="rounded-lg bg-[#2f3b4c] text-white p-3 flex flex-wrap items-center justify-center gap-2"><span className="text-sm">TC: {cycles.length===1?cycles[0]+"s":cycles.length?"CICLOS DISTINTOS":"SEM CICLO"}</span><strong className="text-lg text-emerald-300 tabular-nums">TEMPO: {cycles.length===1?elapsed%(cycles[0]??1):elapsed}s</strong><span className="text-xs">{items.length} SEMÁFORO(S)</span>{[1,2,5,10].map(n=><Button key={n} size="sm" variant={speed===n?"default":"outline"} className={speed===n?"bg-blue-600 text-white":"text-slate-900"} disabled={busy||savingVisual} onClick={()=>setSpeed(n)}>{n}x</Button>)}<Button size="sm" className="bg-emerald-600 text-white" disabled={busy||savingVisual} onClick={()=>setRunning(v=>!v)}>{running?"Pausar":"Iniciar"}</Button><Button size="sm" variant="destructive" onClick={stop}>Parar</Button></div>;
